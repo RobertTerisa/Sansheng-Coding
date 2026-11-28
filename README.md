@@ -1,0 +1,2 @@
+# Sansheng-Coding
+Sansheng-Coding是一款强调人类在环，效仿三省六部制的deepseek harness编码插件，可以让你在写代码的过程中体验唐太宗上朝的体验的同时依靠人类在环确定代码责任归属和可靠性。
