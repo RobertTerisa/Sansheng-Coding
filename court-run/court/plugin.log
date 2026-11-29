@@ -1,0 +1,32 @@
+2026-11-29T05:37:43.631Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T05:37:43.632Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T05:37:43.633Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T05:37:43.633Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T05:38:22.798Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T05:38:22.799Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T05:38:22.800Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T05:38:22.800Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T05:45:04.048Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T05:45:04.051Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T05:45:04.052Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T05:45:04.052Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T05:58:16.830Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T05:58:16.832Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T05:58:16.832Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T05:58:16.832Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T06:10:38.134Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T06:10:38.159Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T06:10:38.160Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T06:10:38.160Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T06:17:23.436Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T06:17:23.461Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T06:17:23.461Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T06:17:23.462Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T06:22:21.529Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T06:22:21.531Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T06:22:21.531Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T06:22:21.531Z apply 完成（命令与生命周期都已挂上）
+2026-11-29T06:26:52.501Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T06:26:52.502Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-11-29T06:26:52.502Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T06:26:52.503Z apply 完成（命令与生命周期都已挂上）

@@ -1,0 +1,3 @@
+2026-11-29T03:30:41.109Z asking…
+2026-11-29T03:37:00.430Z outcome={"kind":"broken","code":"UNKNOWN","message":"Error: typert gateway: Remote event Agent Context was released"}
+2026-11-29T03:37:00.432Z P0-1 结论：卡片能弹、能收回答案，话筒 agent 无需 turn。

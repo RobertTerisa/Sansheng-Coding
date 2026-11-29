@@ -1,0 +1,6 @@
+2026-11-29T03:38:56.057Z live roots = 1
+2026-11-29T03:38:56.058Z   root: id=session-8c475029-32bc-4327-a512-9dcdae6aee8a status=idle cwd=D:\AIOJ_test\AIOJ_release
+2026-11-29T03:38:56.058Z holder = session-8c475029-32bc-4327-a512-9dcdae6aee8a
+2026-11-29T03:38:56.058Z   ctx.agents.get(id) === holder → true
+2026-11-29T03:38:56.058Z   roots().includes(holder)     → true
+2026-11-29T03:38:56.059Z asking（holder = 人的 session agent）…

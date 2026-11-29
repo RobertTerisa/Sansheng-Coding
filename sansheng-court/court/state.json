@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "run_id": null,
+  "stage": "idle",
+  "round": 0,
+  "artifact": null,
+  "counters": {
+    "zhongshu_reject": 0,
+    "shangshu_iter": 0,
+    "stage_retries": 0
+  },
+  "active_ms": 0,
+  "tasks": {},
+  "asks_per_task": {},
+  "querying": null,
+  "pending_questions": [],
+  "halt_reason": null
+}

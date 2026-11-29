@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "r-2026-11-29T06-27-30-033Z",
+  "stage": "zhongshu_gate",
+  "round": 0,
+  "artifact": {
+    "path": "02-arch.md",
+    "sha": "b289b543e9f812669d74b23f6371fdd5ca7141b69c1baa3b0cbd65e11430881b"
+  },
+  "counters": {
+    "zhongshu_reject": 0,
+    "shangshu_iter": 0,
+    "stage_retries": 0
+  },
+  "active_ms": 60318,
+  "tasks": {},
+  "asks_per_task": {},
+  "querying": null,
+  "pending_questions": [
+    "zhongshu-approve"
+  ],
+  "halt_reason": null
+}

@@ -1,0 +1,1 @@
+{"v":1,"seq":1,"ts":"2026-11-29T06:34:18.991Z","actor":"driver","stage":"idle","op":"meter","cause":"state.json 与 journal 不一致，已重建","event":{"kind":"active_ms","delta":0}}

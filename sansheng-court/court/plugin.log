@@ -1,0 +1,4 @@
+2026-11-29T06:34:18.987Z apply 第一行：inject 已满足，config 已校验
+2026-11-29T06:34:18.993Z apply 进入：courtDir=D:\Sansheng-Coding\sansheng-court\court commands=object
+2026-11-29T06:34:18.993Z 命令 /court 已注册（court.commands() 生效）
+2026-11-29T06:34:18.994Z apply 完成（命令与生命周期都已挂上）

@@ -1,0 +1,4 @@
+2026-11-29T03:43:07.632Z 候选人变更（1）：session-8c475029-32bc-4327-a512-9dcdae6aee8a@D:\AIOJ_test\AIOJ_release
+2026-11-29T03:43:07.633Z holder = session-8c475029-32bc-4327-a512-9dcdae6aee8a cwd=D:\AIOJ_test\AIOJ_release
+2026-11-29T03:43:07.633Z   get(id)===holder → true | roots().includes → true
+2026-11-29T03:43:07.634Z asking…
