@@ -1,0 +1,1 @@
+{"accepted":true,"action":"accept","human_content":{"decision":"同意，进入门下省"},"transitioned":{"from":"zhongshu_gate","to":"menxia_review"},"artifact_sha":"c8adb75fc043233140c621262a6ab192cebad019d2b8b88cbc884b7b60c7cc23","journal_seq":4,"state_persisted_before_return":true,"next_stage":"menxia_review"}

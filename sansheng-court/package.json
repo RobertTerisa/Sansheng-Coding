@@ -1,0 +1,13 @@
+{
+  "name": "sansheng-court-codex",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "main": "codex/server.mjs",
+  "description": "Sansheng-Coding greenfield three-ministry workflow for Codex",
+  "scripts": {
+    "install:codex": "node install.mjs",
+    "test:core": "node test/all.mjs",
+    "test:codex-review": "node test/codex-review.test.mjs"
+  }
+}

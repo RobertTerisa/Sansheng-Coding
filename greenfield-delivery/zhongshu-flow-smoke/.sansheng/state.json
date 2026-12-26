@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "greenfield-2026-12-26T10-53-00-404Z",
+  "stage": "zhongshu_gate",
+  "round": 0,
+  "artifact": {
+    "path": "02-arch.md",
+    "sha": "9f3b05154af08e4e10ac6b93893ee17433622370d468e1cccab5d18d13136c09"
+  },
+  "counters": {
+    "zhongshu_reject": 0,
+    "shangshu_iter": 0,
+    "stage_retries": 0
+  },
+  "active_ms": 0,
+  "tasks": {},
+  "asks_per_task": {},
+  "querying": null,
+  "pending_questions": [
+    "zhongshu-approve"
+  ],
+  "halt_reason": null
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "tasks": [
+    {
+      "id": "RT-01",
+      "severity": "major",
+      "title": "将 argparse 帮助和用法错误路由到 main() 的注入流",
+      "claim": "当前 main() 的 stdout/stderr 注入只覆盖 run()；parse_args() 把帮助写到全局 stdout、把用法错误写到全局 stderr，公共流契约和对应测试因此不闭合。",
+      "evidence": "05-impl/src/line_stats/cli.py:54 直接调用 build_parser().parse_args(argv)。实测 main(['--help'], stdout=注入流, stderr=注入流) 退出 0，两个注入流均 0 字符，全局 stdout 为 225 字符；main(['--bad'], ...) 退出 2，注入流均空，全局 stderr 为 85 字符。02-arch.md 仅固定 SystemExit，未排除 argparse 输出。",
+      "accept": "在架构中写明所有 CLI 输出均使用 main() 注入流。实现后，单元测试直接调用 main() 覆盖帮助、非法参数和成功输入：帮助进入注入 stdout，用法错误进入注入 stderr，退出码分别为 0、2、0，另一注入流和进程全局流不新增输出，SystemExit 语义保持不变；默认流也由测试覆盖。",
+      "status": "approved"
+    },
+    {
+      "id": "RT-03",
+      "severity": "minor",
+      "title": "为输入错误诊断规定单行、无损的来源与原因转义",
+      "claim": "单行 stderr 的要求与直接包含原路径、底层原因的要求之间缺少转义规则和 reason 取值规则，含换行或终端控制字符的合法输入可能破坏诊断格式。",
+      "evidence": "02-arch.md:34 同时要求 stderr 只有一条以换行结尾的诊断、文件来源包含路径和底层原因；05-impl/src/line_stats/errors.py 只固定 source/reason 属性及 source/byte_offset 属性，尚无渲染规则。POSIX 路径可包含 LF、CR、TAB 和 ESC，OSError 原因也不保证只含可打印字符。",
+      "accept": "架构固定异常属性保存未截断的原始逻辑值及原因派生方式，CLI 使用一种有文档、可逆的单行转义呈现 source 和 reason。新增读取错误与 UTF-8 错误测试，来源和原因都含 LF、CR、TAB、ESC 以及超长片段；断言 stderr 以 linestats: error: 开头、只以一个 LF 结尾且中间无未转义控制字符，转义后完整来源、原因和字节偏移均可辨认，stdout 为空且不出现 traceback。",
+      "status": "accepted_risk",
+      "residual_risk": true
+    }
+  ]
+}

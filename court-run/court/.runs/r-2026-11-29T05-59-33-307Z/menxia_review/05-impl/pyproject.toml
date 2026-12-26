@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "csv2json"
+version = "0.1.0"
+description = "零依赖 CSV → JSON 小工具（标准库实现）"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+csv2json = "csv2json.cli:main_cli"
+
+[tool.setuptools]
+packages = ["csv2json"]

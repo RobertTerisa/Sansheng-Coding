@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+import { createInterface } from 'node:readline';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { DEFAULT_BUDGET } from '../src/machine.ts';
+import { loadState } from '../src/journal.ts';
+import { GreenfieldCourt } from './controller.mjs';
+
+const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
+const pendingElicitations = new Map();
+let nextElicitation = 1;
+
+function elicit(params) {
+  const id = `sansheng-question-${nextElicitation++}`;
+  return new Promise((resolve, reject) => {
+    pendingElicitations.set(id, { resolve, reject });
+    send({ jsonrpc: '2.0', id, method: 'elicitation/create', params });
+  });
+}
+
+const tools = [
+  {
+    name: 'court_draft_greenfield',
+    description:
+      'Step 1 for a new Sansheng-Coding greenfield project. Requires a new/empty project_dir. Runs ONLY Zhongshu to draft the architecture decision and compilable skeleton, then returns draft_message without opening a review card. After this tool returns, the general assistant MUST send draft_message to the conversation so the user can read it, then call court_review_zhongshu. Do not skip the conversation display.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_dir: { type: 'string', description: 'Absolute path to a new or empty target directory.' },
+        spec: { type: 'string', description: 'Software requirement for the greenfield project.' },
+        model: { type: 'string', description: 'Optional Codex worker model; defaults to deepseek-flash.' },
+      },
+      required: ['project_dir', 'spec'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'court_review_zhongshu',
+    description:
+      'Step 2 after draft_message has been shown in the conversation. Opens a SHORT native Codex multi-select Zhongshu review card. Approve continues through the unchanged Menxia per-task review and Shangshu implementation/acceptance/delivery. Reject requires a reason and regenerates a revised Zhongshu draft, which is returned for the assistant to show in the conversation before calling this tool again. Selecting both agree and reject is treated as reject.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_dir: { type: 'string', description: 'The greenfield project already prepared by court_draft_greenfield.' },
+        model: { type: 'string', description: 'Optional Codex worker model; defaults to deepseek-flash.' },
+      },
+      required: ['project_dir'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'court_status',
+    description: 'Read the greenfield Court state reconstructed from .sansheng/journal.jsonl.',
+    inputSchema: {
+      type: 'object',
+      properties: { project_dir: { type: 'string' } },
+      required: ['project_dir'],
+      additionalProperties: false,
+    },
+  },
+];
+
+function textResult(value, isError = false) {
+  return {
+    content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+async function callTool(name, args = {}) {
+  if (name === 'court_status') {
+    const projectDir = resolve(String(args.project_dir ?? ''));
+    const courtDir = join(projectDir, '.sansheng');
+    if (!existsSync(join(courtDir, 'journal.jsonl'))) return textResult('该项目没有 .sansheng/journal.jsonl', true);
+    const loaded = loadState(courtDir, DEFAULT_BUDGET);
+    const tail = readFileSync(join(courtDir, 'journal.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-8).map((x) => JSON.parse(x));
+    return textResult({ project_dir: projectDir, replayed_from_journal: true, state: loaded.state, journal_tail: tail });
+  }
+  if (name === 'court_draft_greenfield' || name === 'court_review_zhongshu') {
+    const court = new GreenfieldCourt({
+      projectDir: args.project_dir,
+      spec: name === 'court_draft_greenfield' ? args.spec : '',
+      model: args.model,
+      timeoutMs: Number(process.env.SANSHENG_STAGE_TIMEOUT_MS || 600000),
+      elicit,
+      progress: (message, data) => process.stderr.write(`[sansheng] ${new Date().toISOString()} ${message}${data ? ` ${JSON.stringify(data)}` : ''}\n`),
+    });
+    return textResult(name === 'court_draft_greenfield' ? await court.startDraft() : await court.reviewZhongshu());
+  }
+  return textResult(`未知工具：${name}`, true);
+}
+
+async function handle(message) {
+  if (message.id !== undefined && message.method === undefined) {
+    const waiting = pendingElicitations.get(message.id);
+    if (waiting) {
+      pendingElicitations.delete(message.id);
+      if (message.error) waiting.reject(new Error(JSON.stringify(message.error)));
+      else waiting.resolve(message.result);
+    }
+    return;
+  }
+  if (message.method === 'initialize') {
+    send({
+      jsonrpc: '2.0', id: message.id,
+      result: {
+        protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'sansheng-court-codex', version: '0.3.0' },
+        instructions: 'Use court_draft_greenfield only when a human is available. After it returns, always send draft_message to the conversation, then call court_review_zhongshu. Only the human form answer can approve or reject a stage.',
+      },
+    });
+    return;
+  }
+  if (message.method === 'notifications/initialized' || message.method === 'notifications/cancelled') return;
+  if (message.method === 'ping') {
+    send({ jsonrpc: '2.0', id: message.id, result: {} });
+    return;
+  }
+  if (message.method === 'tools/list') {
+    send({ jsonrpc: '2.0', id: message.id, result: { tools } });
+    return;
+  }
+  if (message.method === 'tools/call') {
+    try {
+      send({ jsonrpc: '2.0', id: message.id, result: await callTool(message.params?.name, message.params?.arguments ?? {}) });
+    } catch (error) {
+      process.stderr.write(`[sansheng] tool error: ${error?.stack ?? error}\n`);
+      send({ jsonrpc: '2.0', id: message.id, result: textResult(error instanceof Error ? error.message : String(error), true) });
+    }
+    return;
+  }
+  if (message.id !== undefined) {
+    send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } });
+  }
+}
+
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on('line', (line) => {
+  if (!line.trim()) return;
+  let message;
+  try { message = JSON.parse(line); } catch { return; }
+  void handle(message);
+});

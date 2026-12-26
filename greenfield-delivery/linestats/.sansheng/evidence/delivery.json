@@ -1,0 +1,66 @@
+{
+  "delivered_at": "2026-12-26T09:07:47.598Z",
+  "run_id": "greenfield-2026-12-26T08-55-00-069Z",
+  "files": [
+    {
+      "path": "README.md",
+      "sha256": "32c1e61e2e378b40fafa68dfec625299e4bbca797fddeceb1bb9418b91edebb7"
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "57fb4a39eef6216c51a991a6ec71cf9bac096a957f1de24fdb4fca5fd1a8d254"
+    },
+    {
+      "path": "src/line_stats/__init__.py",
+      "sha256": "f2a48f3014b7ef1f8a64edc8feb9d720f9af5e393cd505d4e2e1720e68f5f39c"
+    },
+    {
+      "path": "src/line_stats/__main__.py",
+      "sha256": "f7e46ce38476fa3f7762e5e283fbf4916ef452ce806abc94f507def2280e2dec"
+    },
+    {
+      "path": "src/line_stats/cli.py",
+      "sha256": "451560f9f32b6637e14093e6b65aca20695ffe33733813c4c37a90076625561d"
+    },
+    {
+      "path": "src/line_stats/counter.py",
+      "sha256": "75d0fcef17c050ad576f299e2169a6e6422a81d8129a45174379de49ec7e97d9"
+    },
+    {
+      "path": "src/line_stats/errors.py",
+      "sha256": "5eb6540e5991d69f659b73f71894af9864c3238dbd32f0f05b832f78fbfcff20"
+    },
+    {
+      "path": "src/line_stats/model.py",
+      "sha256": "0192195fc9528078f2b81ace2b476175c1934766aaff2b3d77fc67d58791bb6c"
+    },
+    {
+      "path": "src/line_stats/reader.py",
+      "sha256": "09b3c59f6b988539cdfb4c42fbfe60cf12ebbf1cec9ecd443f7adf198508ebb0"
+    },
+    {
+      "path": "tests/__init__.py",
+      "sha256": "a6e44dea5143589bd0580a75a1332785e350ef1496c9dd9f571ef0fe3e5a0f31"
+    },
+    {
+      "path": "tests/test_cli.py",
+      "sha256": "a24261d374246dad914202efb20b02550316b2a32417f4c6aac0a746624a04f3"
+    },
+    {
+      "path": "tests/test_contract.py",
+      "sha256": "800808f2e3ab5d3d3dd9965cb24c3704743db425e41f5311c2e5a1e6bff94585"
+    },
+    {
+      "path": "tests/test_counter.py",
+      "sha256": "b135099e5deb43288c7cd19aefbac0f52ab30d9811fa030715748312f1791b0d"
+    },
+    {
+      "path": "tests/test_entry.py",
+      "sha256": "3e8e4597d96f946d5126da0747b0613c2d3cf7f1e1b355a5a45281ae43adc730"
+    },
+    {
+      "path": "tests/test_reader.py",
+      "sha256": "38ba3de7a8ffbff3ef22afd7811181e23bd82f60d94c640fcd6044b6bdaa0bac"
+    }
+  ]
+}

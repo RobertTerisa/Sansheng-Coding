@@ -1,0 +1,26 @@
+{
+  "verified_surface": "Codex native TUI Working pane (same Codex client family as Desktop)",
+  "client_version": "0.180.0-alpha.5.1",
+  "model_label": "DeepSeek-Flash high",
+  "reasoning_trace_run": {
+    "session_id": "01a2b16f-0c84-77b2-99f7-c9e46f90e012",
+    "prompt": "原价80元，先打八折，再满100减10，买2件应付多少？",
+    "live_ui_observed": true,
+    "final_answer_yuan": 118,
+    "rollout_response_item_reasoning_count": 1,
+    "usage_reasoning_output_tokens": 81,
+    "raw_reasoning_text_copied_into_this_evidence": false
+  },
+  "gate_trace_run": {
+    "session_id": "01a2b16a-8ddb-7d81-af86-d6f8c09ce6fc",
+    "rollout_response_item_reasoning_count": 4,
+    "note": "TUI displayed brief live progress text while the model chose tools and waited for the human form."
+  },
+  "programmatic_exec_json": {
+    "runs": 2,
+    "flags": ["--json", "--reasoning-summary", "detailed", "--ephemeral"],
+    "reasoning_items_emitted_on_stdout": 0,
+    "reasoning_output_tokens_reported": [15, 19],
+    "note": "Only thread/turn lifecycle, final agent_message and usage were emitted. Native live visibility and a stable programmatic CoT stream are different capabilities."
+  }
+}

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linestats"
+version = "0.1.0"
+description = "Count lines and report nonempty lines and the longest line in UTF-8 text."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+linestats = "line_stats.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["line_stats*"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}

@@ -1,0 +1,2 @@
+zhongshu_draft 验收门未通过：
+- 缺少编译证据 evidence/zhongshu_draft-compile.txt（阶段 agent 必须自己跑编译并把输出落在这里）
