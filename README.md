@@ -35,13 +35,15 @@ Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把
 node sansheng-court/install.mjs
 ```
 
-安装器会先自动查找可运行的 Codex CLI，复制运行文件到 `$CODEX_HOME\sansheng-court-codex`，再直接安全更新 `$CODEX_HOME\config.toml` 挂载名为 `sansheng_court` 的 MCP server，并把找到的 Codex 绝对路径传给 worker。最后它会启动**安装后的副本**做握手和工具清单自检。
+安装器会先自动查找可运行的 Codex CLI，复制运行文件到 `$CODEX_HOME\sansheng-court-codex`，再直接安全更新 `$CODEX_HOME\config.toml` 挂载名为 `sansheng_court` 的 MCP server，并把找到的 Codex 绝对路径传给 worker。它同时把发布技能逐字节安装到 `$CODEX_HOME\skills\sansheng-coding\SKILL.md`，并在同目录写入 `.sansheng-managed.json` 所有者标记。最后安装器会启动**安装后的副本**做握手和工具清单自检。
 
 ```powershell
 codex mcp get sansheng_court
 ```
 
-输出应指向安装目录中的 `codex/server.mjs`，并显示 `tool_timeout_sec: 1800`。安装器会在自检回执中列出两个工具；修改源码后需要再次运行安装器，直接编辑安装目录不会回写仓库。
+输出应指向安装目录中的 `codex/server.mjs`，并显示 `tool_timeout_sec: 1800`。安装回执位于 `$CODEX_HOME\sansheng-court-codex\install-receipt.json`，会列出八个工具，并用 `skill.path`、`skill.marker`、`skill.sha256` 记录技能路径、标记路径和发布文件哈希；`install-manifest.json` 也包含同一技能文件及 SHA-256。修改源码后需要再次运行安装器，直接编辑安装目录不会回写仓库。
+
+安装器只更新带本程序所有者标记的受管技能。若同名目录没有标记，安装器会以非零状态拒绝覆盖同名技能，并在删除旧运行目录、写清单、配置或回执之前停止，用户技能和旧安装保持不变。请自行改名或移走同名技能后重装，不要伪造标记。没有独立卸载命令；只移除技能入口时，手工删除 `$CODEX_HOME\skills\sansheng-coding` 并新开会话确认。重装或升级技能后必须新开 Codex 会话；不重装仍可直接调用原有 MCP 工具。
 
 如果 Codex 安装在非标准位置且自动查找失败，可显式指定：
 
@@ -50,9 +52,18 @@ $env:SANSHENG_CODEX_BIN='D:\path\to\codex.exe'
 node sansheng-court/install.mjs
 ```
 
-### 2. 在新开的 Codex 会话里调用
+### 2. 在新开的 Codex 会话里用技能调用
 
-注册后要新开一个 Codex 会话，工具清单才会刷新。首次调用 MCP 时 Codex 会询问是否允许运行该工具；授权后才会进入业务表单。
+重装或升级后要新开一个 Codex 会话，技能与工具清单才会刷新。首次调用 MCP 时 Codex 会询问是否允许运行该工具；授权后才会进入业务表单。推荐直接显式提及技能：
+
+```text
+$sansheng-coding 新建项目：在 D:\work\demo 创建一个读取 UTF-8 文本并统计行数的命令行工具，写清运行方式与测试。
+$sansheng-coding 修改当前项目：为现有解析器增加空输入处理，保留现有调用方兼容。
+```
+
+技能会按工具返回的结构化 `next_action` 推进，但 MCP 报错、`ok: false`、失败或需人工检查的阶段都会停下报告，不自动执行对象型动作。用户明确指定 `model` 时它作为整次交付偏好沿用，只有工具 schema 接受 `model` 才发送；`court_confirm_acceptance` 与 `court_status` 只接收 `project_dir`。
+
+也可以继续直接点名工具：
 
 可以直接对 Codex 说：
 
@@ -72,7 +83,9 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 }
 ```
 
-`project_dir` 在绿地工具中必须是尚不存在或为空的目录。修改已有项目改用 `court_draft_existing`，传入 `project_dir`、`spec` 和显式 `whitelist`；它只冻结白名单内的普通文件，未列入的已追踪文件仍不可见。
+`project_dir` 在绿地工具中必须尚不存在，或是普通空目录、仅含 `.git`/`.sansheng` 且没有 journal 的目录。修改已有项目改用 `court_draft_existing`，入口必须是 Git 仓库根：若目标在仓库子目录，助手先请用户确认使用仓库根；非 Git 非空目录要求先准备 Git 仓库根或另选空目录。`whitelist` 必须来自用户明确给出或确认的最小范围；它只冻结白名单内的普通文件，未列入的已追踪文件仍不可见。
+
+发布前要在真实 Codex 宿主中手工烟测：新开 session 只发一句 `$sansheng-coding 新建项目：…`，确认完整草稿先于批红卡展示，最终落盘与最终验收仍是两张卡且不 push；对仓库子目录只发 `$sansheng-coding 修改当前项目：…` 且不给白名单，确认先取得仓库根与白名单确认；在门下逐条卡取消，确认助手收到取消后停下并在再次明确调用后恢复。这些宿主步骤与自动回归都要留下结果。
 
 ### 3. 你会经历哪些卡片
 
@@ -124,6 +137,7 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 | 中书草稿先由总 agent 发到对话区，再用短卡批红 | 支持；0.3.0 已烟测 |
 | 中书短卡同意/拒绝多选、同时选按拒绝、拒绝必填理由 | 支持；7 条语义测试通过 |
 | 尚书候选报告先由总 agent 发到对话区，再用短卡验收 | 支持；0.4.0 已安装自检 |
+| Codex 显式技能入口与受管安装 | 支持；安装器发布 `$sansheng-coding`，同名用户技能不覆盖 |
 | 尚书短卡复用同意/拒绝多选与拒绝带修改指令 | 支持；同一分类器 7 条语义测试通过 |
 | 从空目录启动并交付绿地项目 | 支持；已实跑 |
 | 中书只交决策和可编译/可解析骨架 | 支持；当前成本边界 |
@@ -155,6 +169,11 @@ node sansheng-court/test/all.mjs
 
 # 重新安装并自检挂载副本
 node sansheng-court/install.mjs
+
+# 技能安装、取消返回与发布契约回归
+node sansheng-court/test/codex-skill.test.mjs
+node sansheng-court/test/codex-menxia-cancel.test.mjs
+node sansheng-court/test/codex-skill-contract.test.mjs
 
 # 已交付绿地样例（在仓库根目录）
 $repo = (Get-Location).Path

@@ -2,11 +2,39 @@
 
 `package.json` 的入口是 `codex/server.mjs`。安装器把 Codex 运行时复制到 `$CODEX_HOME\sansheng-court-codex`；旧 EAC/Cordis 文件只留作迁移对照。
 
+## Codex 技能安装与生命周期
+
+首次安装或升级都在仓库根目录运行：
+
+```powershell
+node sansheng-court/install.mjs
+```
+
+安装器除复制运行时和挂载 MCP 外，还把发布文件 `codex/skills/sansheng-coding/SKILL.md` 逐字节安装到 `$CODEX_HOME\skills\sansheng-coding\SKILL.md`，并在同目录写 `.sansheng-managed.json` 标记。安装回执仍位于 `$CODEX_HOME\sansheng-court-codex\install-receipt.json`，新增的 `skill.path`、`skill.marker`、`skill.sha256` 分别记录技能路径、所有者标记路径和发布内容 SHA-256；`install-manifest.json` 也列出同一技能源文件及哈希。重装后要新开 Codex 会话，技能和 MCP 工具列表才会重新发现。
+
+在会话里使用显式技能入口：
+
+```text
+$sansheng-coding 新建项目：在 D:\work\demo 创建一个……
+$sansheng-coding 修改当前项目：为现有模块增加……
+```
+
+技能会先展示中书草稿，再打开批红卡；已有项目没有明确文件范围时先请用户确认仓库根与最小白名单；门下逐条卡取消会立即返回，等待用户再次明确调用；最终仍要分别确认落盘和最终验收。
+
+安装器只更新带 `managed_by: sansheng-court-codex` 标记的受管技能目录。若 `$CODEX_HOME\skills\sansheng-coding` 已存在但没有标记，安装器会以非零状态拒绝覆盖同名技能，并且在删除旧运行目录、写清单、配置或回执之前就停止；用户自己的技能和旧安装均保持不变。请自行改名或移走该同名技能后重跑安装器，不要伪造所有者标记。没有独立卸载命令；只移除技能入口时，手工删除 `$CODEX_HOME\skills\sansheng-coding` 并在新会话确认它不再出现。
+
+发布前还需在真实 Codex 宿主做一次人工烟测，假 worker 测试不能替代宿主是否加载并遵循技能：
+
+1. 重装后新开会话，只输入 `$sansheng-coding 新建项目：…`，确认不报工具名也能入门；完整草稿先出现在对话区，之后才出现中书批红卡；验收报告先展示，落盘与最终验收是两张卡，最后一卡批准后也不 push。
+2. 对一个 Git 仓库的子目录输入 `$sansheng-coding 修改当前项目：…` 且暂不提供白名单，确认助手先请用户确认仓库根与最小白名单，确认前不开卷。
+3. 在 `court_run_menxia` 的逐条卡点取消，确认工具返回取消并停下说明；再次明确调用后可继续剩余 pending 条目。
+4. 模拟一次 `landing_failed` 或 `commit_failed` 后确认助手只报告失败、已知落盘/提交状态和下一步，不自动执行对象型 `next_action`。
+
 ## 三种运行方式
 
 ### 绿地项目
 
-`court_draft_greenfield(project_dir, spec)` 仍只接受不存在或只含 `.sansheng` 的目录。中书输出 `02-arch.md` 与 `05-impl/` 骨架；尚书完成后，`05-impl/` 的内容按项目根路径落盘，不额外生成一层 `src/`。项目自己采用 `src/` 布局时保留作者写出的真实路径。
+`court_draft_greenfield(project_dir, spec)` 仍只接受不存在、普通空目录或除 `.git`/`.sansheng` 外没有条目且没有 `.sansheng/journal.jsonl` 的目录。中书输出 `02-arch.md` 与 `05-impl/` 骨架；尚书完成后，`05-impl/` 的内容按项目根路径落盘，不额外生成一层 `src/`。项目自己采用 `src/` 布局时保留作者写出的真实路径。
 
 ### 已有项目
 
@@ -76,5 +104,8 @@ court_draft_greenfield 或 court_draft_existing
 ```powershell
 node sansheng-court/test/all.mjs                 # 核心 + 单据/交付 + 全流程假 worker 回归
 node sansheng-court/test/codex-review.test.mjs  # 原生多选卡语义
+node sansheng-court/test/codex-menxia-cancel.test.mjs
+node sansheng-court/test/codex-skill.test.mjs
+node sansheng-court/test/codex-skill-contract.test.mjs
 node sansheng-court/install.mjs                 # 需要重装或更新 Codex 挂载时运行
 ```

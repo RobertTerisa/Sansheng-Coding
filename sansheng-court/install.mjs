@@ -8,13 +8,16 @@
  * 4. starts the INSTALLED server and performs an MCP initialize + tools/list self-test.
  */
 import {
-  chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  CODEX_SKILL_RELATIVE_PATH, installCodexSkill, preflightCodexSkillInstall,
+} from './codex/skill-install.mjs';
 
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex');
@@ -24,7 +27,25 @@ const FILES = [
   'codex/server.mjs', 'codex/controller.mjs', 'codex/workers.mjs',
   'codex/prompts.mjs', 'codex/project-snapshot.mjs', 'codex/delivery.mjs',
   'src/machine.ts', 'src/journal.ts', 'src/workspace.ts', 'src/verify.ts',
+  CODEX_SKILL_RELATIVE_PATH,
 ];
+
+function preflightInstallation() {
+  for (const rel of FILES) {
+    const source = join(SOURCE, rel);
+    let info;
+    try {
+      info = lstatSync(source);
+    } catch {
+      throw new Error(`找不到安装源文件：${source}`);
+    }
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new Error(`安装源文件必须是普通文件：${source}`);
+    }
+  }
+  // 在删除旧 DEST、写清单、配置或回执之前先发现同名技能冲突。
+  preflightCodexSkillInstall({ sourceRoot: SOURCE, codexHome: CODEX_HOME });
+}
 
 function hash(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -255,6 +276,7 @@ function verifyRegistration(codexBin) {
 
 async function main() {
   if (!existsSync(join(SOURCE, 'codex', 'server.mjs'))) throw new Error('请从 sansheng-court 源码目录运行安装程序');
+  preflightInstallation();
   console.log('[install] 查找已安装的 Codex CLI');
   const codex = findCodexBin();
   console.log(`[install] 使用 Codex CLI：${codex.path}（${codex.version || '版本未报告'}）`);
@@ -275,6 +297,7 @@ async function main() {
   };
   writeFileSync(join(DEST, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
   writeFileSync(join(DEST, 'install-manifest.json'), `${JSON.stringify({ installedAt: new Date().toISOString(), source: SOURCE, files: hashes }, null, 2)}\n`, 'utf8');
+  const skill = installCodexSkill({ sourceRoot: DEST, codexHome: CODEX_HOME });
 
   console.log('[install] 直接写入 Codex 配置以挂载 MCP server sansheng_court');
   const configPath = mountInCodexConfig(codex.path);
@@ -286,7 +309,7 @@ async function main() {
     ok: true, version: VERSION, installed_at: new Date().toISOString(),
     codex_home: CODEX_HOME, install_dir: DEST, server: join(DEST, 'codex', 'server.mjs'),
     codex_bin: codex.path, codex_version: codex.version, config: configPath,
-    registered_as: 'sansheng_court', tools, manifest: join(DEST, 'install-manifest.json'),
+    registered_as: 'sansheng_court', tools, manifest: join(DEST, 'install-manifest.json'), skill,
   };
   writeFileSync(join(DEST, 'install-receipt.json'), `${JSON.stringify(receipt, null, 2)}\n`, 'utf8');
   console.log(JSON.stringify(receipt, null, 2));

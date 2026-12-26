@@ -498,11 +498,19 @@ export class GreenfieldCourt {
       const id = pending[0];
       const taskId = id;
       const todo = readArtifact(this.courtDir, '04-todo.json') ?? '{}';
-      let reason = '';
       let decision = '';
+      let reason = '';
+      let correction = '';
       for (;;) {
         const card = await this.elicit({
-          message: `门下省逐条审 · ${taskId} @ ${sha7(this.state.artifact.sha)}\n\n${taskDetail(todo, taskId)}\n\n一张卡只问这一条。`,
+          message: [
+            `门下省逐条审 · ${taskId} @ ${sha7(this.state.artifact.sha)}`,
+            '',
+            taskDetail(todo, taskId),
+            '',
+            ...(correction ? [correction, ''] : []),
+            '一张卡只问这一条。',
+          ].join('\n'),
           requestedSchema: {
             type: 'object',
             properties: {
@@ -513,12 +521,31 @@ export class GreenfieldCourt {
           },
         });
         if (card?.action !== 'accept') {
-          this.apply({ kind: 'gate_cancelled', gate: 'menxia' }, { actor: 'human', op: 'gate', cause: '逐条审卡片取消，任务保留 pending' });
-          continue;
+          this.apply({ kind: 'gate_cancelled', gate: 'menxia' }, {
+            actor: 'human', op: 'gate', cause: `逐条审卡片取消，任务 ${taskId} 保留 pending`,
+          });
+          return {
+            ok: false,
+            is_final: false,
+            phase: 'menxia_review_cancelled',
+            run_id: this.runId,
+            project_dir: this.projectDir,
+            stage: this.state.stage,
+            task_id: taskId,
+            pending_tasks: Object.keys(this.state.tasks).filter((task) => this.state.tasks[task] === 'pending'),
+            next_action: '逐条审卡片已取消，本次没有裁决任何待决任务。需要继续时，请用户明确要求后再次调用 court_run_menxia 重开剩余待决任务。',
+          };
         }
         decision = String(card.content?.decision ?? '');
         reason = String(card.content?.reason ?? '').trim();
-        if ((decision === TASK_REPUDIATE || decision === TASK_ACCEPT_RISK) && !reason) continue;
+        if (![TASK_APPROVE, TASK_REPUDIATE, TASK_ACCEPT_RISK, TASK_QUESTION].includes(decision)) {
+          correction = '上次未提交：请选择本条的合法裁决。';
+          continue;
+        }
+        if ((decision === TASK_REPUDIATE || decision === TASK_ACCEPT_RISK) && !reason) {
+          correction = `上次未提交：选择“${decision}”必须填写理由，本条仍待决。`;
+          continue;
+        }
         break;
       }
       const verdict = decision === TASK_APPROVE ? 'approve' : decision === TASK_REPUDIATE ? 'repudiate' : decision === TASK_ACCEPT_RISK ? 'accept_risk' : 'question';
