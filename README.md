@@ -1,8 +1,8 @@
 # Sansheng-Coding
 
-Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把一次代码交付拆成三省职责：**中书省**提设计决策并搭出可执行骨架，**门下省**同时审决策和代码并列出问题，**人**逐条决定哪些意见要处理，**尚书省**再补全实现和验证证据。只有人最终验收通过后，宿主才把文件交付到项目目录。
+Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把一次代码交付拆成三省职责：**中书省**提设计决策或改动方案并搭出程序骨架，**门下省**审查决策与代码并列出问题，**人**逐条决定哪些意见要处理，**尚书省**再补全实现和验证证据。人先确认落盘，再单独确认最终验收；只有最终验收通过后才在当前本地分支创建 commit 并留档。
 
-当前发布的是 **Codex 绿地版 0.5.1**：已能从空目录创建一个项目并完成真实交付。修改已有仓库和与 Git 历史持续对照属于后续两步，尚未实现。
+当前发布的是 **Codex 0.6.0**：支持从空目录创建项目和修改已有 Git 项目。已有项目由显式白名单冻结基线，三省基于同一快照工作；最终验收只做本地 commit 和留档，不执行 push。
 
 > 设计原则：模型可以起草、审阅和实现，但不能替人推进门禁、批准验收或决定哪些风险由人承担。
 
@@ -10,11 +10,11 @@ Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把
 
 | 角色 | 负责 | 产物 |
 |---|---|---|
-| 中书省 | 读需求，确定设计决策，给出目录、接口和最小入口；只要求骨架，不要求写完业务 | `02-arch.md`、`05-impl/` 骨架 |
-| 门下省 | 同时检查决策和骨架，运行轻量验证，提出带证据和验收命令的问题；不补全实现 | `03-redteam.md`、`04-todo.json` |
+| 中书省 | 绿地时确定设计；已有项目时对着白名单快照写改动方案和拟改部分的程序骨架；不要求写完业务 | `02-arch.md`、`05-impl/` 骨架 |
+| 门下省 | 对着同一决策/骨架或项目快照审查，运行轻量验证，提出带证据和验收命令的问题；不补全实现 | `03-redteam.md`、`04-todo.json` |
 | 人 | 先批中书；再逐条决定照改、驳回、接受风险或质询；最后验收实现 | WAL 中的人工事件、`DECISIONS.md` |
-| 尚书省 | 只处理批准清单，完成代码、测试、README 和验证证据 | 最终 `05-impl/`、`evidence/` |
-| 宿主控制器 | 校验状态和 SHA，等待真人表单，最终验收通过后复制交付物 | `.sansheng/` 卷宗和交付回执 |
+| 尚书省 | 只处理批准清单；绿地候选在 `05-impl/`，已有项目在独立 `worktree/` 中修改和测试 | 最终 `05-impl/` 或候选副本、`evidence/` |
+| 宿主控制器 | 第一次确认只落盘，第二次最终验收才 commit、按哈希留档，绝不 push | `.sansheng/` 卷宗、`delivery.json`、Git 留档 |
 
 门下每条意见必须由人单独裁决。被驳回的意见不进入尚书；人接受的风险会带着残余风险标记进入尚书，并在交付记录中保留。
 
@@ -72,7 +72,7 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 }
 ```
 
-`project_dir` 必须是尚不存在或为空的目录。控制器拒绝覆盖已有项目，这是当前第一步的边界。
+`project_dir` 在绿地工具中必须是尚不存在或为空的目录。修改已有项目改用 `court_draft_existing`，传入 `project_dir`、`spec` 和显式 `whitelist`；它只冻结白名单内的普通文件，未列入的已追踪文件仍不可见。
 
 ### 3. 你会经历哪些卡片
 
@@ -85,7 +85,8 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 5. `court_review_zhongshu` 只处理人工决定并**立即返回**：批准落账为 `zhongshu_approved`，不会在该工具里继续跑门下、尚书。总 agent 再调用长任务 `court_run_menxia`；
 6. `court_run_menxia` 跑门下 worker，并保持原逐条短裁决卡，全部决完后立即返回 `menxia_approved`，不在同一调用中启动尚书；
 7. 总 agent 调用 `court_run_shangshu`，尚书按批准清单实现并运行测试后停在 `shangshu_gate`，返回实现摘要、文件清单和完整验证证据 `acceptance_message`；总 agent 先把报告发到对话区；
-8. 总 agent 调用 `court_review_shangshu`，短验收卡规则与中书相同并立即返回：批准直接交付；拒绝只落账退回，不在验收工具里继续重做。若拒绝，总 agent 带修改指令调用 `court_run_shangshu` 重做并再次展示候选报告。
+8. 总 agent 调用 `court_review_shangshu` 打开**确定落盘**卡：同意只把候选写入工作区，不提交；拒绝或取消不改工作区并退回尚书。
+9. 总 agent 再调用 `court_confirm_acceptance` 打开**最终验收**卡：同意才在当前本地分支创建只含本次交付改动的 commit，再以完整哈希前七位在 `.sansheng/` 留档；拒绝不提交，已落盘文件保留并可返工。整个流程不执行 push。
 
 运行耗时取决于模型与项目大小。工具超时为 1800 秒；它仍可能需要数分钟，期间请等待原生表单出现。
 
@@ -128,21 +129,22 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 | 中书只交决策和可编译/可解析骨架 | 支持；当前成本边界 |
 | 门下审决策与代码、人三路逐条裁决 | 支持；照改、驳回、接受风险已实跑 |
 | 尚书补全实现、测试和 `EXIT_CODE=0` 证据 | 支持；已实跑 |
-| 最终批准后由宿主确定性复制文件并输出哈希回执 | 支持；已实跑 |
-| 状态机、WAL、回放、SHA 守卫 | 支持；核心 72 条断言通过 |
+| 已有项目按白名单冻结快照，三省共享同一基线 | 支持；集成测试已覆盖 |
+| 确定落盘与最终验收分离，最终验收自动本地 commit 和哈希留档 | 支持；临时 Git 仓库真实提交验证，无 push |
+| 状态机、WAL、回放、SHA 守卫 | 支持；核心及流程回归 86 条断言通过 |
 | 质询后门下重评 | 控制器与核心状态机已实现；真实 Codex 表单回归待补 |
-| 修改已有项目并安全落地差异 | **未实现**，属于第二步 |
-| 持续维护并与 Git 提交历史对照 | **未实现**，属于第三步 |
+| 修改已有项目并安全落地差异 | 支持新增、修改、删除；基线与返工冲突会拦下 |
+| 每次成功交付与本分支单个 commit、留档目录对照 | 支持；amend/rebase/reset 等人工改写历史后不保证旧锚点仍在当前 log |
 | 取消、崩溃、重载后继续未完成绿地 run | 尚未完整支持 |
 | 机器工时、token 预算与自动熔断 | 核心口径保留；Codex 运行时尚未接入计量 |
 | 多 Codex 客户端并发写同一 run | 尚未实现跨进程单写锁 |
 
 ### 当前限制
 
-- 只允许绿地。已有非空目录或已有 `.sansheng` 记录会拒绝启动。
+- 绿地工具仍只允许空目录；已有项目必须已有 Git 仓库并提供白名单。新建绿地项目在最终验收获准时若尚无仓库，会初始化默认 `main` 后提交首个 commit；Git 身份、钩子或签名失败时安全停在未完成阶段。
 - 阶段 worker 在外层 MCP 进程中运行，当前无法再获得 Windows 嵌套沙箱。系统用独立工作目录和登记产物白名单限制进入 Court 的内容，最终还要人工验收；这不等于 OS 级写隔离。
 - 阶段 worker 默认不联网、不安装第三方依赖。项目需要的工具链应预先存在于环境；是否支持应由规格和测试证据明确。
-- 插件不自动 `git init`、commit、推送或部署。交付后是否纳入 Git 由人决定。
+- 插件只在最终验收获准后本地 commit，不推送或部署。已有项目只提交本次交付路径，不夹带用户其他暂存内容。
 - Codex 界面展示的模型过程不是稳定审计接口。长期追溯依据是公开决策、代码、测试证据、人工决定与交付哈希，而不是原始内部思维链。
 
 ## 验证
@@ -160,22 +162,21 @@ $env:PYTHONPATH = "$repo\greenfield-delivery\linestats\src"
 python -B -m unittest discover -s "$repo\greenfield-delivery\linestats\tests" -v
 ```
 
-核心测试期望结果：72/72。真实绿地样例独立测试期望结果：29/29；交付回执中的 15 个文件 SHA-256 与项目文件一致。
+核心测试期望结果：86/86；多选卡语义 7/7。集成测试用假 worker 驱动完整控制器并在测试临时仓库中验证真实 Git commit/留档，不提交 Sansheng-Coding 自己的工作区。
 
 ## 文档与源码索引
 
-- [develop_log.md](develop_log.md)：现行权威规格、当前待办、关键决策、真实实施记录与历史归档索引。
-- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.5.1 运行细节和文件布局。
+- [develop_log.md](develop_log.md)：历史规格、关键决策、真实实施记录与归档索引；其中 0.5.1 的“仅绿地”描述是历史状态。
+- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.6.0 运行细节和文件布局。
 - [sansheng-court/codex/server.mjs](sansheng-court/codex/server.mjs)：MCP 工具入口。
-- [sansheng-court/codex/controller.mjs](sansheng-court/codex/controller.mjs)：绿地三省控制器。
+- [sansheng-court/codex/controller.mjs](sansheng-court/codex/controller.mjs)：绿地与已有项目共用的三省控制器。
 - [sansheng-court/install.mjs](sansheng-court/install.mjs)：安装、挂载与自检程序。
 - [greenfield-delivery/linestats/.sansheng](greenfield-delivery/linestats/.sansheng)：真实交付的 WAL、决策、证据与回执。
 - [codex-poc/REPORT.md](codex-poc/REPORT.md)：早期 MCP 表单与推理可见性验证报告。
 - [docs/archive/README-eac-v0.1.md](docs/archive/README-eac-v0.1.md)：迁移前 EAC 版 README 原文；历史资料，不是当前安装指南。
 
-## 后续路线
+## 后续方向
 
-1. **已有项目修改**：基于真实仓库快照让三省工作；尚书交相对基线的差异，人批准后宿主备份并确定性落地，目标变化则批准过期。
-2. **持续维护与 Git 对照**：每次 Court 交付回指目标提交，能列出未提交、绕过 Court 或落盘后被人工改动的变化；保留人工决定与提交历史的区别。
+人工 amend、rebase、squash、reset 后不会自动改写既有留档；后续可以增加多对多历史关联和绕过 Court 的维护差异视图。任何后续操作都不应擅自 push。
 
 更完整的规则、实现状态和未完成项见 [develop_log.md](develop_log.md)。

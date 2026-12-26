@@ -22,6 +22,7 @@ export async function test(name, fn) {
   } catch (cause) {
     failures.push({ name, cause });
     console.log(`  ✘ ${name}\n      ${cause instanceof Error ? cause.message : String(cause)}`);
+    if (process.env.SANSHENG_TEST_TRACE === '1' && cause instanceof Error) console.error(cause.stack);
   }
 }
 

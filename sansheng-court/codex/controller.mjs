@@ -1,6 +1,7 @@
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
 
 import { DEFAULT_BUDGET, initialState, shangshu_inputs, transition } from '../src/machine.ts';
@@ -11,6 +12,14 @@ import {
   collectOutputs, prepareWorkdir,
 } from '../src/workspace.ts';
 import { verifyStage } from '../src/verify.ts';
+import {
+  DeliveryError, DeliverySession, DELIVERY_PHASE,
+} from './delivery.mjs';
+import {
+  collectCandidateAdditions, collectCandidateChanges, collectDirectoryChanges,
+  createProjectSnapshot, materializeCandidate,
+} from './project-snapshot.mjs';
+import { buildStagePrompt } from './prompts.mjs';
 import { runCodexWorker } from './workers.mjs';
 
 const TASK_APPROVE = '照改，交给尚书省';
@@ -63,7 +72,7 @@ export function classifyGateReview(content = {}) {
 export const classifyZhongshuReview = classifyGateReview;
 
 export class GreenfieldCourt {
-  constructor({ projectDir, spec, model, timeoutMs, elicit, progress }) {
+  constructor({ projectDir, spec, model, timeoutMs, elicit, progress, workerRunner = runCodexWorker }) {
     this.projectDir = resolve(projectDir);
     this.spec = String(spec ?? '').trim();
     this.model = model;
@@ -71,10 +80,14 @@ export class GreenfieldCourt {
     this.elicit = elicit;
     this.progress = progress || (() => {});
     this.courtDir = join(this.projectDir, '.sansheng');
+    this.mode = 'greenfield';
     this.runId = null;
     this.state = initialState();
     this.journal = [];
     this.lastWorkerMessage = {};
+    this.workerRunner = workerRunner;
+    this.runConfig = null;
+    this.delivery = null;
   }
 
   log(message, data) {
@@ -83,10 +96,37 @@ export class GreenfieldCourt {
     this.progress(message, data);
   }
 
+  configPath() { return join(this.courtDir, 'run-config.json'); }
+
+  deliveryPath() { return join(this.courtDir, 'delivery.json'); }
+
+  saveRunConfig() {
+    writeFileSync(this.configPath(), JSON.stringify(this.runConfig, null, 2), 'utf8');
+  }
+
+  saveDelivery() {
+    if (this.delivery === null) return;
+    writeFileSync(this.deliveryPath(), JSON.stringify(this.delivery, null, 2), 'utf8');
+  }
+
+  loadRunConfig() {
+    if (existsSync(this.configPath())) {
+      this.runConfig = JSON.parse(readFileSync(this.configPath(), 'utf8'));
+      this.mode = this.runConfig.mode ?? 'greenfield';
+    } else {
+      this.mode = 'greenfield';
+      this.runConfig = { schema_version: 1, mode: 'greenfield', run_id: this.runId };
+    }
+  }
+
+  loadDelivery() {
+    this.delivery = existsSync(this.deliveryPath()) ? JSON.parse(readFileSync(this.deliveryPath(), 'utf8')) : null;
+  }
+
   validateGreenfield() {
     if (this.spec.length < 20) throw new Error('spec 太短，至少 20 个字符');
     if (existsSync(this.projectDir)) {
-      const userEntries = readdirSync(this.projectDir).filter((name) => name !== '.sansheng');
+      const userEntries = readdirSync(this.projectDir).filter((name) => name !== '.sansheng' && name !== '.git');
       if (userEntries.length > 0) throw new Error('第一步只允许从零项目：目标目录已有文件，拒绝覆盖');
       if (existsSync(join(this.courtDir, 'journal.jsonl'))) {
         throw new Error('目标目录已有 Court 记录；第一步是一次全新绿地运行，请在新的空目录启动');
@@ -138,12 +178,25 @@ export class GreenfieldCourt {
   async worker(stage, feedback = '') {
     const workdir = join(this.courtDir, '.runs', this.runId, stage);
     prepareWorkdir(this.courtDir, workdir, stage);
+    if (this.mode === 'existing') {
+      const snapshotDir = this.runConfig.snapshotDir;
+      cpSync(join(snapshotDir, 'repo'), join(workdir, 'repo'), { recursive: true });
+      cpSync(join(snapshotDir, 'manifest.json'), join(workdir, 'PROJECT-SNAPSHOT.json'), { force: true });
+      if (stage === 'shangshu_impl') {
+        const worktree = join(workdir, 'worktree');
+        if (this.runConfig.candidateDir && existsSync(this.runConfig.candidateDir)) {
+          cpSync(this.runConfig.candidateDir, worktree, { recursive: true });
+        } else {
+          materializeCandidate(snapshotDir, worktree);
+        }
+      }
+    }
     if (feedback) writeFileSync(join(workdir, 'revision-feedback.md'), `# 人工反馈\n\n${feedback}\n`, 'utf8');
     const logBase = join(this.courtDir, 'logs', `worker-${stage}-${this.journal.length}`);
     const prompt = this.promptFor(stage, feedback);
     this.log(`${stage} worker 启动`, { workdir, log: logBase });
-    const result = await runCodexWorker({
-      stage, cwd: workdir, prompt, logBase, model: this.model, timeoutMs: this.timeoutMs,
+    const result = await this.workerRunner({
+      stage, cwd: workdir, prompt, feedback, logBase, model: this.model, timeoutMs: this.timeoutMs,
       onProgress: (message) => this.progress(`${stage} worker`, { detail: message }),
     });
     this.lastWorkerMessage[stage] = result.lastMessage;
@@ -152,67 +205,55 @@ export class GreenfieldCourt {
   }
 
   promptFor(stage, feedback) {
-    const common = [
-      '你是 Sansheng-Coding 绿地 Codex 工作流中的一个阶段 worker。',
-      '严格只在当前工作目录内写文件；不要运行 git，不要安装依赖，不要访问网络，不要调用任何 court/MCP 工具。',
-      '最终答复简短说明写了哪些文件、运行了什么验证。',
-    ];
-    if (stage === 'zhongshu_draft') {
-      return [...common,
-        '角色：中书省。你只做架构决策和低成本骨架，不完成业务实现。',
-        '读取 01-spec.md，实际写出两个产物：',
-        '1) 02-arch.md：至少 200 字，清楚写模块边界、公共接口/CLI 契约、输入输出、错误行为、测试策略；必须出现“优点”和“缺点/代价”。',
-        '2) 05-impl/：一个结构完整的可编译/可解析骨架，至少包含目标语言源文件、目录边界、函数或类签名、最小入口。可以用 pass / raise NotImplementedError / 极薄函数体，但不得把完整业务实现写完。',
-        '骨架应让门下省和后续尚书省无需重新发明架构；它是候选设计，不是完整成品。',
-        feedback ? `上一轮被人否决，必须针对以下理由重做：\n${feedback}` : '',
-      ].filter(Boolean).join('\n');
-    }
-    if (stage === 'menxia_review') {
-      return [...common,
-        '角色：门下省。你审阅决策和骨架，不修改或补全代码。',
-        '读取 01-spec.md、02-arch.md、05-impl/；需要时运行轻量检查取得证据。',
-        '实际写出 03-redteam.md 和 04-todo.json。',
-        '04-todo.json 必须是 {"schema_version":1,"tasks":[...]}；按 P0～P2 的等级全面列举有依据的风险点，不设数量上限。P0 对应 severity=blocker，P1 对应 major，P2 对应 minor；不得臆造等级，也不得为了凑数写无依据问题。',
-        '每条必须有非空字符串字段 id/severity/title/claim/evidence/accept；severity 只能用 blocker|major|minor，title 或 claim 中应能看出对应的 P0/P1/P2 风险等级。',
-        '意见应聚焦骨架中真实的契约缺口、风险或需要尚书落实并验证的事项；不要把“函数体故意很薄”本身当成严重缺陷，除非它破坏可编译性或关键接口。每条必须带证据、可执行且可验收；不得遗漏已发现的 P0/P1/P2 风险。',
-      ].join('\n');
-    }
-    if (stage === 'menxia_query') {
-      const focus = this.state.querying;
-      return [...common,
-        `角色：门下省重评。只重评 ${focus.task_id}，人的质询理由：${focus.reason || '要求重答'}。`,
-        '读取 01-spec.md、02-arch.md、04-todo.json；可读工作目录内已有材料，运行轻量检查取证据。',
-        '实际更新 03-redteam.md 和 04-todo.json；保持整份 todo schema 合法和非空，重写该 task 的证据与可验收命令。不得改代码。',
-      ].join('\n');
-    }
-    if (stage === 'shangshu_impl') {
-      return [...common,
-        '角色：尚书省。你按人工批准清单完成可运行实现与验证。',
-        '读取 02-arch.md、04-todo.json 和现有 05-impl/ 骨架。04-todo 已过滤：只处理其中 status=approved 的任务；status=accepted_risk / residual_risk=true 表示已知风险，不要求修复但要避免掩盖。',
-        '不要重新设计架构。在 05-impl/ 中补全业务实现、CLI/入口、README、打包元数据和测试；代码必须可运行。',
-        '实际运行测试与编译/语法检查，并把输出写入 evidence/shangshu_impl-compile.txt，文件必须包含独立一行 EXIT_CODE=0，且确实来自成功命令。',
-        '使用系统已有运行时与标准库，不能安装第三方包。Python 项目用 PYTHONDONTWRITEBYTECODE=1 / -B，避免生成 __pycache__。',
-        feedback ? `人验收时提出以下修改要求，必须针对它修复后重新验证：\n${feedback}` : '',
-      ].filter(Boolean).join('\n');
-    }
-    throw new Error(`未知阶段 ${stage}`);
+    return buildStagePrompt({
+      stage,
+      mode: this.mode ?? 'greenfield',
+      feedback,
+      querying: this.state.querying,
+    });
   }
 
   async runStage(stage, feedback = '') {
     const { workdir } = await this.worker(stage, feedback);
     let collected;
+    let candidateChanges = [];
+    let candidateArtifactSha = null;
     try {
       collected = collectOutputs(workdir, stage);
     } catch (error) {
       return this.fail(stage, `产物收集失败：${error.message}`);
     }
-    const verdict = verifyStage(stage, collected, this.courtDir);
+    if (this.mode === 'existing' && stage === 'shangshu_impl') {
+      try {
+        candidateChanges = collectCandidateChanges(this.runConfig.snapshotDir, join(workdir, 'worktree'));
+        candidateArtifactSha = sha256(JSON.stringify(candidateChanges));
+      } catch (error) {
+        return this.fail(stage, `候选目录比较失败：${error.message}`);
+      }
+    }
+    const verdict = verifyStage(stage, collected, this.courtDir, {
+      mode: this.mode, repoChanged: candidateChanges.length,
+    });
     if (!verdict.ok) {
       persistArtifact(this.courtDir, 'driver', `evidence/${stage}-gate.txt`, verdict.detail, `${stage} 验收门未通过`, false);
       return this.fail(stage, verdict.detail);
     }
+    if (stage === 'shangshu_impl' && this.mode === 'greenfield') {
+      // The accepted worker copy is authoritative. Do not let skeleton files
+      // removed by Shangshu survive in court/05-impl and leak into delivery.
+      rmSync(join(this.courtDir, '05-impl'), { recursive: true, force: true });
+    }
     for (const file of collected) {
       persistArtifact(this.courtDir, actorOf(stage), file.path, file.text, `${stage} r${this.state.round}`, file.path.endsWith('.json'));
+    }
+    if (this.mode === 'existing' && stage === 'shangshu_impl') {
+      const candidateDir = join(this.courtDir, 'candidates', this.runId, `shangshu-${Date.now()}-${randomUUID().slice(0, 8)}`);
+      mkdirSync(dirname(candidateDir), { recursive: true });
+      cpSync(join(workdir, 'worktree'), candidateDir, { recursive: true });
+      this.runConfig.candidateDir = candidateDir;
+      this.runConfig.lastChanges = candidateChanges;
+      this.saveRunConfig();
+      this.log('尚书候选已保存', { candidate_dir: candidateDir, changes: candidateChanges.map((change) => `${change.kind}:${change.path}`) });
     }
     this.log(`${stage} 产物已过验收门`, { files: collected.map((x) => x.path) });
     if (stage === 'menxia_review') {
@@ -233,7 +274,9 @@ export class GreenfieldCourt {
       });
       return { ok: true };
     }
-    const primary = collected.find((x) => x.path === '02-arch.md' || x.path.startsWith('05-impl/'));
+    const primary = (this.mode === 'existing' && stage === 'shangshu_impl')
+      ? { path: 'worktree', sha: candidateArtifactSha }
+      : collected.find((x) => x.path === '02-arch.md' || x.path.startsWith('05-impl/'));
     if (!primary) return this.fail(stage, `${stage} 没有主产物`);
     this.apply({ kind: 'stage_done', artifact_path: primary.path, artifact_sha: primary.sha }, {
       actor: actorOf(stage), op: 'stage', cause: `${stage} 自动回报`, sha: primary.sha,
@@ -268,10 +311,12 @@ export class GreenfieldCourt {
   }
 
   loadExisting() {
-    if (!existsSync(join(this.courtDir, 'journal.jsonl'))) throw new Error('该项目尚未开始绿地流程，请先调用 court_draft_greenfield');
+    if (!existsSync(join(this.courtDir, 'journal.jsonl'))) throw new Error('该项目尚未开始三省流程，请先调用 court_draft_greenfield 或 court_draft_existing');
     this.state = loadState(this.courtDir, DEFAULT_BUDGET).state;
     this.runId = this.state.run_id;
     this.journal = readJournal(this.courtDir).lines;
+    this.loadRunConfig();
+    this.loadDelivery();
   }
 
   async generateZhongshuDraft(feedback = '') {
@@ -303,6 +348,7 @@ export class GreenfieldCourt {
       phase: revision ? 'zhongshu_revised_draft_ready' : 'zhongshu_draft_ready',
       run_id: this.runId,
       project_dir: this.projectDir,
+      mode: this.mode,
       stage: this.state.stage,
       draft: {
         artifact_sha: artifactSha,
@@ -322,11 +368,49 @@ export class GreenfieldCourt {
 
   async startDraft() {
     this.validateGreenfield();
+    this.mode = 'greenfield';
     this.runId = `greenfield-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    this.runConfig = { schema_version: 1, mode: 'greenfield', run_id: this.runId };
+    this.saveRunConfig();
     const specText = `# 01-spec.md\n\n${this.spec}\n`;
     const specSha = sha256(specText);
     this.apply({ kind: 'run', run_id: this.runId, spec_sha: specSha }, { actor: 'human', op: 'stage', cause: 'Codex 绿地需求入卷', sha: specSha });
     persistArtifact(this.courtDir, 'human', '01-spec.md', specText, 'run', false);
+    const result = await this.generateZhongshuDraft();
+    if (!result.ok) return { ok: false, phase: 'zhongshu_failed', stage: this.state.stage, reason: result.reason, project_dir: this.projectDir };
+    return this.draftForConversation();
+  }
+
+  async startExisting(whitelist) {
+    if (this.spec.length < 20) throw new Error('spec 太短，至少 20 个字符');
+    if (!existsSync(this.projectDir)) throw new Error('已有项目目录不存在');
+    if (existsSync(join(this.courtDir, 'journal.jsonl'))) {
+      throw new Error('该项目已有 Court 记录；请从已有记录恢复或换一个新的项目');
+    }
+    this.mode = 'existing';
+    // Snapshot first: it must see the user's working tree, not files this run
+    // writes into .sansheng while setting up the journal.
+    const snapshot = createProjectSnapshot({ projectDir: this.projectDir, courtDir: this.courtDir, whitelist });
+    mkdirSync(join(this.courtDir, 'evidence'), { recursive: true });
+    mkdirSync(join(this.courtDir, 'logs'), { recursive: true });
+    mkdirSync(join(this.courtDir, 'snapshots'), { recursive: true });
+    mkdirSync(join(this.courtDir, '.runs'), { recursive: true });
+    this.runId = `existing-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    this.runConfig = {
+      schema_version: 1, mode: 'existing', run_id: this.runId,
+      snapshot_id: snapshot.snapshotId, snapshotDir: snapshot.snapshotDir,
+      whitelist: whitelist.map(String), candidateDir: null,
+    };
+    this.saveRunConfig();
+    const specText = `# 01-spec.md\n\n${this.spec}\n`;
+    const specSha = sha256(specText);
+    this.apply({ kind: 'run', run_id: this.runId, spec_sha: specSha }, { actor: 'human', op: 'stage', cause: 'Codex 已有项目需求入卷', sha: specSha });
+    persistArtifact(this.courtDir, 'human', '01-spec.md', specText, 'run', false);
+    this.log('已有项目快照完成', {
+      snapshot_id: snapshot.snapshotId,
+      included: snapshot.manifest.included_count,
+      skipped: snapshot.manifest.skipped.length,
+    });
     const result = await this.generateZhongshuDraft();
     if (!result.ok) return { ok: false, phase: 'zhongshu_failed', stage: this.state.stage, reason: result.reason, project_dir: this.projectDir };
     return this.draftForConversation();
@@ -493,7 +577,12 @@ export class GreenfieldCourt {
 
   acceptanceForConversation(revision = false, rejectedReason = '') {
     const artifactSha = this.state.artifact?.sha ?? '';
+    const existing = this.mode === 'existing';
+    const changes = existing ? (this.runConfig.lastChanges ?? []) : [];
     const implFiles = this.listCourtFiles('05-impl');
+    const deliveryFiles = existing
+      ? changes.map((change) => `${change.kind}:${change.path}`)
+      : implFiles.map((file) => file.replace(/^05-impl\//u, ''));
     const evidence = readArtifact(this.courtDir, 'evidence/shangshu_impl-compile.txt') ?? '';
     const workerSummary = this.lastWorkerMessage.shangshu_impl || '尚书已完成实现并产出编译/测试证据。';
     const title = revision ? '尚书省交付候选（按验收意见修订）' : '尚书省交付候选';
@@ -504,14 +593,16 @@ export class GreenfieldCourt {
       workerSummary.trim(),
       '',
       '### 最终交付文件',
-      ...implFiles.map((file) => `- \`${file.replace(/^05-impl\//u, '')}\``),
+      ...deliveryFiles.map((file) => `- \`${file}\``),
       '',
       '### 完整验证证据',
       '```text',
       evidence.trim(),
       '```',
       '',
-      '请总 agent 审阅并在对话中向用户展示此候选报告；随后调用 `court_review_shangshu` 打开短验收卡。',
+      existing
+        ? '候选仍在尚书候选副本中，尚未写入用户工作区。请展示候选报告；随后调用 `court_review_shangshu` 由人确认是否落盘。'
+        : '候选仍在 .sansheng/05-impl 中，尚未写入项目根目录。请展示候选报告；随后调用 `court_review_shangshu` 由人确认是否落盘。',
     ].join('\n');
     return {
       ok: true,
@@ -519,11 +610,13 @@ export class GreenfieldCourt {
       phase: revision ? 'shangshu_revised_acceptance_ready' : 'shangshu_acceptance_ready',
       run_id: this.runId,
       project_dir: this.projectDir,
+      mode: this.mode,
       stage: this.state.stage,
       acceptance: {
         artifact_sha: artifactSha,
         short_sha: sha7(artifactSha),
-        implementation_files: implFiles.map((file) => file.replace(/^05-impl\//u, '')),
+        implementation_files: deliveryFiles,
+        changes,
         evidence,
         acceptance_message: acceptanceMessage,
       },
@@ -532,88 +625,259 @@ export class GreenfieldCourt {
       next_action: {
         tool: 'court_review_shangshu',
         arguments: { project_dir: this.projectDir },
-        instruction: '先把 acceptance_message 完整发送到当前对话区，再调用 court_review_shangshu。不要自己替用户验收，也不要提前声称已交付。',
+        instruction: '先把 acceptance_message 完整发送到当前对话区，再调用 court_review_shangshu 只确认是否落盘。落盘后还必须单独调用 court_confirm_acceptance 完成最终验收；不要提前声称已交付或已提交。',
       },
     };
   }
 
+  snapshotGreenfieldCandidate() {
+    const src = join(this.courtDir, '05-impl');
+    if (!existsSync(src)) throw new Error('缺少最终 05-impl，无法生成交付候选');
+    const candidateDir = join(this.courtDir, 'delivery-candidates', this.runId, `candidate-${Date.now()}-${randomUUID().slice(0, 8)}`);
+    mkdirSync(dirname(candidateDir), { recursive: true });
+    cpSync(src, candidateDir, {
+      recursive: true,
+      filter: (path) => !path.split(/[\\/]/u).some((part) => part === '__pycache__' || part === '.pytest_cache'),
+    });
+    const allChanges = collectCandidateAdditions(candidateDir);
+    if (allChanges.length === 0) throw new Error('05-impl 中没有可交付的普通文件');
+    return { candidateDir, allChanges };
+  }
+
+  prepareDeliverySession() {
+    const rejected = this.delivery?.phase === DELIVERY_PHASE.landedRejected;
+    const previous = rejected ? this.delivery.candidate_dir : null;
+    if (this.mode === 'existing') {
+      if (!this.runConfig.candidateDir || !existsSync(this.runConfig.candidateDir)) throw new Error('缺少最近的尚书候选目录');
+      const changes = collectCandidateChanges(this.runConfig.snapshotDir, this.runConfig.candidateDir);
+      if (changes.length === 0) throw new Error('尚书候选相对项目快照没有任何改动');
+      return new DeliverySession({
+        projectDir: this.projectDir, courtDir: this.courtDir, runId: this.runId,
+        artifactSha: this.state.artifact.sha, candidateDir: this.runConfig.candidateDir,
+        changes, previouslyLandedDir: previous,
+      });
+    }
+    const { candidateDir, allChanges } = this.snapshotGreenfieldCandidate();
+    const changes = previous && existsSync(previous)
+      ? collectDirectoryChanges(previous, candidateDir)
+      : allChanges;
+    if (changes.length === 0) throw new Error('修订后的候选与上一轮已落盘内容没有差异');
+    return new DeliverySession({
+      projectDir: this.projectDir, courtDir: this.courtDir, runId: this.runId,
+      artifactSha: this.state.artifact.sha, candidateDir, changes,
+      commitPaths: allChanges.map((change) => change.path), previouslyLandedDir: previous,
+      initializeRepository: true,
+    });
+  }
+
+  recordDelivery(session) {
+    this.delivery = {
+      schema_version: 1, run_id: this.runId, mode: this.mode,
+      artifact_sha: this.state.artifact?.sha ?? null,
+      phase: session.phase, candidate_dir: session.candidateDir,
+      previously_landed_dir: session.previouslyLandedDir,
+      initialize_repository: session.initializeRepository,
+      changes: session.changes, commit_paths: session.commitPaths,
+      commit: session.commit, archive_dir: session.archive?.archiveDir ?? null,
+      last_error: session.lastError ? { code: session.lastError.code ?? null, message: session.lastError.message } : null,
+      updated_at: new Date().toISOString(),
+    };
+    this.saveDelivery();
+  }
+
+  restoreDeliverySession() {
+    const d = this.delivery;
+    if (!d) return null;
+    const session = new DeliverySession({
+      projectDir: this.projectDir, courtDir: this.courtDir, runId: this.runId,
+      artifactSha: d.artifact_sha, candidateDir: d.candidate_dir, changes: d.changes,
+      commitPaths: d.commit_paths, previouslyLandedDir: d.previously_landed_dir,
+      initializeRepository: Boolean(d.initialize_repository),
+    });
+    session.phase = d.phase;
+    session.commit = d.commit ?? null;
+    session.archive = d.archive_dir ? { archiveDir: d.archive_dir } : null;
+    session.lastError = d.last_error ? new DeliveryError(d.last_error.code ?? 'DELIVERY_ERROR', d.last_error.message) : null;
+    return session;
+  }
+
+  logDeliveryDecision(cause) {
+    const line = appendLine(this.courtDir, {
+      actor: 'human', op: 'approve', stage: this.state.stage,
+      cause, sha: this.state.artifact?.sha,
+    });
+    this.journal.push(line);
+    this.appendDecision(cause);
+  }
+
   async reviewShangshu() {
     this.loadExisting();
+    if (this.delivery?.phase === DELIVERY_PHASE.delivered) return this.deliveryResult(this.restoreDeliverySession());
     if (this.state.stage !== 'shangshu_gate' || !this.state.artifact) {
-      throw new Error(`当前状态为 ${this.state.stage}，只有 shangshu_gate 可以打开尚书验收卡`);
+      throw new Error(`当前状态为 ${this.state.stage}，只有 shangshu_gate 可以打开确定落盘卡`);
+    }
+    if (this.delivery && this.delivery.phase !== DELIVERY_PHASE.landedRejected) {
+      return {
+        ok: true, is_final: false, phase: this.delivery.phase, stage: this.state.stage,
+        next_action: { tool: 'court_confirm_acceptance', arguments: { project_dir: this.projectDir }, instruction: '该候选已经确定落盘，请调用 court_confirm_acceptance 完成最终验收，不要再次落盘。' },
+      };
     }
     let correction = '';
     for (;;) {
       const answer = await this.elicit({
         message: [
-          `尚书省交付验收卡 @ ${sha7(this.state.artifact.sha)}`,
+          `尚书省确定落盘卡 @ ${sha7(this.state.artifact.sha)}`,
           '',
-          '实现摘要、最终文件和完整验证证据已由总 agent 展示在对话区。',
-          '请分别选择“同意”和“拒绝”。此项为多选：同时选择时自动按拒绝处理；拒绝必须填写修改理由。',
-          correction,
-        ].join('\n').trim(),
+          '实现摘要、待改动文件和验证证据已由总 agent 展示。',
+          '同意后只会把候选文本写入项目工作区，不会暂存或提交 Git。落盘后还要单独确定验收。',
+          '拒绝或取消不会修改工作区。请分别选择“同意”和“拒绝”；同时选择时按拒绝处理。', correction,
+        ].filter(Boolean).join('\n'),
         requestedSchema: {
           type: 'object',
           properties: {
-            agree: { type: 'boolean', title: '同意', description: '验收通过并授权交付。若同时选择拒绝，以拒绝为准。' },
-            reason: { type: 'string', title: '拒绝理由 / 修改指令', description: '选择拒绝时必须填写；仅同意时可留空。' },
-            reject: { type: 'boolean', title: '拒绝', description: '退回尚书修改；同时选择同意和拒绝也按拒绝处理。' },
+            agree: { type: 'boolean', title: '同意落盘', description: '授权宿主把尚书候选覆盖到项目工作区；不授权 commit。若同时选择拒绝，以拒绝为准。' },
+            reject: { type: 'boolean', title: '拒绝落盘', description: '不修改工作区，退回尚书修改；必须填写理由。' },
+            reason: { type: 'string', title: '拒绝理由 / 修改指令', description: '选择拒绝时必须填写；仅同意可留空。' },
           },
         },
       });
       if (answer?.action !== 'accept') {
-        this.apply({ kind: 'gate_cancelled', gate: 'shangshu' }, { actor: 'human', op: 'gate', cause: '验收卡取消，交付不落地' });
-        return { ok: false, is_final: false, phase: 'shangshu_review_cancelled', stage: this.state.stage, next_action: '候选实现仍待验收。可再次调用 court_review_shangshu 重开同一版本的短卡。' };
+        this.apply({ kind: 'gate_cancelled', gate: 'shangshu' }, { actor: 'human', op: 'gate', cause: '确定落盘卡取消，工作区未改动' });
+        return { ok: false, is_final: false, phase: 'shangshu_landing_review_cancelled', stage: this.state.stage, next_action: '候选仍待确定落盘。可再次调用 court_review_shangshu。' };
       }
       const choice = classifyGateReview(answer.content);
       if (choice.kind === 'invalid') { correction = `上次未提交：${choice.error}`; continue; }
       if (choice.kind === 'reject') {
         this.apply({ kind: 'reject', gate: 'shangshu', sha: this.state.artifact.sha, prompt: choice.reason }, {
-          actor: 'human', op: 'reject', cause: choice.bothSelected ? `同意与拒绝同时选择，自动拒绝｜${choice.reason}` : choice.reason, sha: this.state.artifact.sha,
+          actor: 'human', op: 'reject', cause: choice.reason, sha: this.state.artifact.sha,
         });
-        if (this.state.stage !== 'shangshu_impl') throw new Error(`尚书验收否决后状态异常：${this.state.stage}`);
+        if (this.state.stage !== 'shangshu_impl') throw new Error(`尚书拒绝落盘后状态异常：${this.state.stage}`);
         return {
-          ok: true,
-          is_final: false,
-          phase: 'shangshu_revision_requested',
-          run_id: this.runId,
-          project_dir: this.projectDir,
-          stage: this.state.stage,
-          rejected_reason: choice.reason,
-          next_action: {
-            tool: 'court_run_shangshu',
-            arguments: { project_dir: this.projectDir, feedback: choice.reason },
-            instruction: '退回修改已落账。立即调用 court_run_shangshu 并传入该修改指令，不要把本结果当最终完成。',
-          },
+          ok: true, is_final: false, phase: 'shangshu_revision_requested', run_id: this.runId, project_dir: this.projectDir,
+          mode: this.mode, stage: this.state.stage, rejected_reason: choice.reason,
+          next_action: { tool: 'court_run_shangshu', arguments: { project_dir: this.projectDir, feedback: choice.reason }, instruction: '已退回尚书修改，工作区未改动。立即调用 court_run_shangshu。' },
         };
       }
-      this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
-        actor: 'human', op: 'approve', cause: '原生多选验收表单通过，授权宿主落盘', sha: this.state.artifact.sha,
-      });
-      return this.finalDeliveryResult();
+      let session;
+      try {
+        session = this.prepareDeliverySession();
+        const landed = session.confirmLanding();
+        this.recordDelivery(session);
+        this.logDeliveryDecision(`确定落盘 ✅ ${sha7(this.state.artifact.sha)}：仅写入工作区，尚未 commit`);
+        this.log('尚书候选已落盘', { files: landed.landed.map((file) => `${file.kind}:${file.path}`), committed: false });
+        return {
+          ok: true, is_final: false, phase: DELIVERY_PHASE.landedPendingAcceptance,
+          run_id: this.runId, project_dir: this.projectDir, mode: this.mode,
+          stage: this.state.stage, committed: false, landed_files: landed.landed,
+          next_action: {
+            tool: 'court_confirm_acceptance', arguments: { project_dir: this.projectDir },
+            instruction: '文件已落盘但尚未提交。请检查工作区，然后单独调用 court_confirm_acceptance 打开最终验收卡；只有验收通过才会 commit。',
+          },
+        };
+      } catch (error) {
+        this.log('确定落盘失败', { error: error.message });
+        return {
+          ok: false, is_final: false, phase: 'landing_failed', run_id: this.runId, project_dir: this.projectDir, stage: this.state.stage,
+          reason: error.message, committed: false,
+          next_action: { tool: 'court_review_shangshu', arguments: { project_dir: this.projectDir }, instruction: '落盘未成功，状态仍是待确定落盘。处理原因后可重试；如果已有文件变化，先检查工作区。' },
+        };
+      }
     }
   }
 
-  finalDeliveryResult() {
-    if (this.state.stage !== 'idle') throw new Error(`验收后状态应为 idle，实际 ${this.state.stage}`);
-    const delivered = this.deliverGreenfield();
+  async confirmAcceptance() {
+    this.loadExisting();
+    if (this.delivery?.phase === DELIVERY_PHASE.delivered) return this.deliveryResult(this.restoreDeliverySession());
+    if (!this.delivery) throw new Error('尚书候选还没有确定落盘；请先调用 court_review_shangshu');
+    if (this.state.stage !== 'shangshu_gate' || !this.state.artifact) {
+      if (this.delivery.phase === DELIVERY_PHASE.landedRejected && this.state.stage === 'shangshu_impl') {
+        throw new Error('上次落盘已被最终验收拒绝，尚书需要先返工；请调用 court_run_shangshu');
+      }
+      throw new Error(`当前状态为 ${this.state.stage}，不能做最终验收`);
+    }
+    const session = this.restoreDeliverySession();
+    if ([DELIVERY_PHASE.commitFailed, DELIVERY_PHASE.archivePending, DELIVERY_PHASE.commitNeedsReview].includes(session.phase)) {
+      return this.finishAcceptance(session);
+    }
+    if (session.phase !== DELIVERY_PHASE.landedPendingAcceptance) {
+      throw new Error(`交付阶段为 ${session.phase}，不能打开最终验收卡`);
+    }
+    let correction = '';
+    for (;;) {
+      const answer = await this.elicit({
+        message: [
+          `尚书省最终验收卡 @ ${sha7(this.state.artifact.sha)}`,
+          '',
+          '候选已确定落盘到工作区，目前没有为本次交付创建 commit。',
+          '同意后宿主会在当前本地分支提交本次改动、取得 commit 哈希并建立留档；不会执行 push。',
+          '拒绝后不提交，已落盘文件保留在工作区，可退回尚书继续修改。', correction,
+        ].filter(Boolean).join('\n'),
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            agree: { type: 'boolean', title: '确定验收', description: '验收通过，授权在当前分支创建本地 commit 并留档；不执行 push。若同时选择拒绝，以拒绝为准。' },
+            reject: { type: 'boolean', title: '验收不通过', description: '不创建 commit；已落盘文件留在工作区并退回尚书。必须填写理由。' },
+            reason: { type: 'string', title: '修改指令 / 拒绝理由', description: '选择拒绝时必须填写；仅验收通过可留空。' },
+          },
+        },
+      });
+      if (answer?.action !== 'accept') {
+        return { ok: false, is_final: false, phase: 'shangshu_acceptance_cancelled', stage: this.state.stage, next_action: '候选仍未最终验收、未提交。可再次调用 court_confirm_acceptance。' };
+      }
+      const choice = classifyGateReview(answer.content);
+      if (choice.kind === 'invalid') { correction = `上次未提交：${choice.error}`; continue; }
+      if (choice.kind === 'reject') {
+        session.rejectAcceptance(choice.reason);
+        this.recordDelivery(session);
+        this.apply({ kind: 'reject', gate: 'shangshu', sha: this.state.artifact.sha, prompt: choice.reason }, {
+          actor: 'human', op: 'reject', cause: `最终验收不通过，不创建 commit｜${choice.reason}`, sha: this.state.artifact.sha,
+        });
+        return {
+          ok: true, is_final: false, phase: 'shangshu_revision_requested', run_id: this.runId, project_dir: this.projectDir,
+          mode: this.mode, stage: this.state.stage, committed: false, rejected_reason: choice.reason,
+          next_action: { tool: 'court_run_shangshu', arguments: { project_dir: this.projectDir, feedback: choice.reason }, instruction: '已落盘改动仍未提交。立即调用 court_run_shangshu 让尚书在候选副本中继续修改；重新落盘时会核对用户是否动过这些文件。' },
+        };
+      }
+      return this.finishAcceptance(session);
+    }
+  }
+
+  finishAcceptance(session) {
+    try {
+      session.confirmAcceptance();
+    } catch (error) {
+      this.recordDelivery(session);
+      this.log('最终验收执行未完成', { phase: session.phase, error: error.message });
+      return {
+        ok: false, is_final: false, phase: session.phase, run_id: this.runId, project_dir: this.projectDir,
+        stage: this.state.stage, reason: error.message,
+        commit: session.commit?.commit ?? error.detail?.commit ?? null, committed: Boolean(session.commit?.commit),
+        next_action: session.phase === DELIVERY_PHASE.commitNeedsReview
+          ? '交付 commit 已产生但内容校验不一致，不能留档；请人工检查 Git 历史与工作区。'
+          : { tool: 'court_confirm_acceptance', arguments: { project_dir: this.projectDir }, instruction: session.phase === DELIVERY_PHASE.archivePending ? 'commit 已成功，不要再次验收或提交。修复原因后重试本工具，只补完留档。' : 'commit 尚未成功。修复 Git 身份、钩子或分支问题后重试本工具；已落盘文件不会重复写入。' },
+      };
+    }
+    this.recordDelivery(session);
+    this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
+      actor: 'human', op: 'approve', cause: `最终验收通过：本地 commit ${session.commit.commit.slice(0, 7)}，不 push`, sha: this.state.artifact.sha,
+    });
+    return this.deliveryResult(session);
+  }
+
+  deliveryResult(session) {
+    if (this.state.stage !== 'idle' || session?.phase !== DELIVERY_PHASE.delivered) throw new Error('交付尚未完成');
     return {
-      ok: true,
-      is_final: true,
-      phase: 'delivered',
-      run_id: this.runId,
-      project_dir: this.projectDir,
-      stage: this.state.stage,
-      delivered_files: delivered,
-      journal_seq: this.journal.at(-1)?.seq,
-      court_dir: this.courtDir,
+      ok: true, is_final: true, phase: 'delivered', run_id: this.runId, project_dir: this.projectDir,
+      mode: this.mode, stage: this.state.stage, delivered_files: session.changes,
+      commit: session.commit.commit, parent_commit: session.commit.parent, branch: session.commit.branch,
+      archive_dir: session.archive.archiveDir, pushed: false,
+      initialized_repository: Boolean(session.commit.initialized_repository),
+      journal_seq: this.journal.at(-1)?.seq, court_dir: this.courtDir,
       audit: {
-        architecture: join(this.courtDir, '02-arch.md'),
-        review: join(this.courtDir, '03-redteam.md'),
-        approved_todo: join(this.courtDir, '04-todo.json'),
-        evidence: join(this.courtDir, 'evidence'),
-        decisions: join(this.courtDir, 'DECISIONS.md'),
-        journal: join(this.courtDir, 'journal.jsonl'),
+        architecture: join(this.courtDir, '02-arch.md'), review: join(this.courtDir, '03-redteam.md'),
+        approved_todo: join(this.courtDir, '04-todo.json'), evidence: join(this.courtDir, 'evidence'),
+        decisions: join(this.courtDir, 'DECISIONS.md'), journal: join(this.courtDir, 'journal.jsonl'),
+        archive_manifest: join(session.archive.archiveDir, 'manifest.json'),
       },
     };
   }
@@ -633,30 +897,4 @@ export class GreenfieldCourt {
     return out.sort();
   }
 
-  deliverGreenfield() {
-    const src = join(this.courtDir, '05-impl');
-    if (!existsSync(src)) throw new Error('缺少最终 05-impl，无法交付');
-    for (const entry of readdirSync(src, { withFileTypes: true })) {
-      if (entry.name === '__pycache__' || entry.name === '.pytest_cache') continue;
-      cpSync(join(src, entry.name), join(this.projectDir, entry.name), {
-        recursive: true, force: true,
-        filter: (path) => !path.split(/[\\/]/u).some((part) => part === '__pycache__' || part === '.pytest_cache'),
-      });
-    }
-    const files = this.listCourtFiles('05-impl').map((rel) => {
-      const outputPath = rel.replace(/^05-impl\//u, '');
-      const expected = sha256(readFileSync(join(this.courtDir, rel), 'utf8'));
-      const actual = sha256(readFileSync(join(this.projectDir, outputPath), 'utf8'));
-      if (expected !== actual) throw new Error(`交付校验失败 ${outputPath}`);
-      return { path: outputPath, sha256: actual };
-    });
-    const lines = [
-      `# 绿地交付记录`, ``, `run_id: ${this.runId}`, `目标: ${this.projectDir}`, ``,
-      ...files.map((f) => `- ${f.path} @ ${f.sha256}`), ``, '最终验收通过后由宿主复制；阶段 agent 未直接写项目根目录。',
-    ];
-    persistArtifact(this.courtDir, 'human', `DELIVERY-${this.runId}.md`, `${lines.join('\n')}\n`, '最终验收通过后的绿地交付', false);
-    const receipt = { delivered_at: new Date().toISOString(), run_id: this.runId, files };
-    persistArtifact(this.courtDir, 'driver', 'evidence/delivery.json', JSON.stringify(receipt, null, 2), '绿地交付回执', true);
-    return files;
-  }
 }

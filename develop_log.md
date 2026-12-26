@@ -414,3 +414,5 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 - **尚未恢复**：旧文档中的完整恢复、预算熔断、多进程单写和全路径 UI 回归，不因架构迁移完成而自动成立。
 
 原始设计全文以归档文件为准；本日志只保存现行结论、决策关系与可核对状态。
+
+> 0.6.0 更新：上述“仅绿地、已有项目待实施、插件不 commit”的描述是 0.5.1 历史状态。现行实现已增加 `court_draft_existing`、白名单 Git 快照、已有项目候选副本、`court_review_shangshu` 确定落盘、`court_confirm_acceptance` 最终验收，以及成功后本地 commit 与 `.sansheng/<commit前7位>/` 改动留档；不执行 push。现行细节以 `sansheng-court/README.codex.md` 和 `agent_development.md` 为准。

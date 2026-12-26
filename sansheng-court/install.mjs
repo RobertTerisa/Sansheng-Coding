@@ -19,9 +19,10 @@ import { fileURLToPath } from 'node:url';
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex');
 const DEST = join(CODEX_HOME, 'sansheng-court-codex');
-const VERSION = '0.5.1';
+const VERSION = '0.6.0';
 const FILES = [
   'codex/server.mjs', 'codex/controller.mjs', 'codex/workers.mjs',
+  'codex/prompts.mjs', 'codex/project-snapshot.mjs', 'codex/delivery.mjs',
   'src/machine.ts', 'src/journal.ts', 'src/workspace.ts', 'src/verify.ts',
 ];
 
@@ -187,7 +188,7 @@ function selfTest() {
         }
         if (message.id === 2) {
           const names = message.result?.tools?.map((x) => x.name) ?? [];
-          if (!['court_draft_greenfield', 'court_review_zhongshu', 'court_run_menxia', 'court_run_shangshu', 'court_review_shangshu', 'court_status'].every((name) => names.includes(name))) {
+          if (!['court_draft_greenfield', 'court_draft_existing', 'court_review_zhongshu', 'court_run_menxia', 'court_run_shangshu', 'court_review_shangshu', 'court_confirm_acceptance', 'court_status'].every((name) => names.includes(name))) {
             return finish(reject, new Error(`工具清单不符：${names.join(',')}；stderr=${stderr}`));
           }
           finish(resolve, names);
