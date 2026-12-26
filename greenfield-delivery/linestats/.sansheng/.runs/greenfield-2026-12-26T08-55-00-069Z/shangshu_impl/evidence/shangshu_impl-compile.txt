@@ -1,0 +1,43 @@
+linestats implementation verification
+PYTHON_VERSION=3.13.13
+PROJECT_ROOT=D:\Sansheng-Coding\greenfield-delivery\linestats\.sansheng\.runs\greenfield-2026-12-26T08-55-00-069Z\shangshu_impl\05-impl
+SYNTAX_COMMAND=['C:\\Users\\HAIMI\\AppData\\Local\\Programs\\Python\\Python313\\python.exe', '-B', '-c', "from pathlib import Path; files = sorted([*Path('src').rglob('*.py'), *Path('tests').rglob('*.py')]); [compile(p.read_text(encoding='utf-8'), str(p), 'exec') for p in files]; print(f'Compiled {len(files)} Python files without writing bytecode')"]
+Compiled 13 Python files without writing bytecode
+SYNTAX_EXIT_CODE=0
+TEST_COMMAND=['C:\\Users\\HAIMI\\AppData\\Local\\Programs\\Python\\Python313\\python.exe', '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-v']
+test_dash_is_forwarded_as_a_literal_file_path (test_cli.CliTests.test_dash_is_forwarded_as_a_literal_file_path) ... ok
+test_default_streams_cover_help_and_usage_error (test_cli.CliTests.test_default_streams_cover_help_and_usage_error) ... ok
+test_default_streams_cover_success (test_cli.CliTests.test_default_streams_cover_success) ... ok
+test_file_read_error_returns_one_without_partial_output (test_cli.CliTests.test_file_read_error_returns_one_without_partial_output) ... ok
+test_help_uses_injected_stdout_and_preserves_system_exit (test_cli.CliTests.test_help_uses_injected_stdout_and_preserves_system_exit) ... ok
+test_invalid_utf8_returns_one_with_source_and_offset (test_cli.CliTests.test_invalid_utf8_returns_one_with_source_and_offset) ... ok
+test_render_json_is_compact_and_ordered (test_cli.CliTests.test_render_json_is_compact_and_ordered) ... ok
+test_run_does_not_mask_programming_errors (test_cli.CliTests.test_run_does_not_mask_programming_errors) ... ok
+test_stdin_oserror_returns_one_with_standard_input_source (test_cli.CliTests.test_stdin_oserror_returns_one_with_standard_input_source) ... ok
+test_success_from_explicit_file (test_cli.CliTests.test_success_from_explicit_file) ... ok
+test_success_from_injected_stdin (test_cli.CliTests.test_success_from_injected_stdin) ... ok
+test_usage_errors_use_injected_stderr_and_exit_two (test_cli.CliTests.test_usage_errors_use_injected_stderr_and_exit_two) ... ok
+test_cli_exposes_only_the_documented_input_option (test_contract.PublicSurfaceTests.test_cli_exposes_only_the_documented_input_option) ... ok
+test_public_exports_are_exact (test_contract.PublicSurfaceTests.test_public_exports_are_exact) ... ok
+test_as_dict_has_fixed_key_order_and_returns_a_new_dict (test_counter.AnalyzeTextTests.test_as_dict_has_fixed_key_order_and_returns_a_new_dict) ... ok
+test_other_splitlines_boundaries (test_counter.AnalyzeTextTests.test_other_splitlines_boundaries) ... ok
+test_result_is_immutable (test_counter.AnalyzeTextTests.test_result_is_immutable) ... ok
+test_table_driven_line_cases (test_counter.AnalyzeTextTests.test_table_driven_line_cases) ... ok
+test_python_m_help_reaches_the_parser (test_entry.ModuleEntryTests.test_python_m_help_reaches_the_parser) ... ok
+test_python_m_presents_modeled_errors_without_traceback (test_entry.ModuleEntryTests.test_python_m_presents_modeled_errors_without_traceback) ... ok
+test_python_m_runs_the_complete_data_path (test_entry.ModuleEntryTests.test_python_m_runs_the_complete_data_path) ... ok
+test_pyproject_declares_package_and_console_entry (test_entry.PackagingTests.test_pyproject_declares_package_and_console_entry) ... ok
+test_dash_is_opened_as_a_literal_path (test_reader.ReadUtf8Tests.test_dash_is_opened_as_a_literal_path) ... ok
+test_default_stdin_uses_binary_buffer (test_reader.ReadUtf8Tests.test_default_stdin_uses_binary_buffer) ... ok
+test_file_and_stdin_preserve_bytes_as_text (test_reader.ReadUtf8Tests.test_file_and_stdin_preserve_bytes_as_text) ... ok
+test_invalid_utf8_from_file_uses_path_as_source (test_reader.ReadUtf8Tests.test_invalid_utf8_from_file_uses_path_as_source) ... ok
+test_invalid_utf8_from_stdin_reports_exact_offset (test_reader.ReadUtf8Tests.test_invalid_utf8_from_stdin_reports_exact_offset) ... ok
+test_missing_file_is_mapped_to_input_read_error (test_reader.ReadUtf8Tests.test_missing_file_is_mapped_to_input_read_error) ... ok
+test_stdin_read_error_is_mapped_without_truncation (test_reader.ReadUtf8Tests.test_stdin_read_error_is_mapped_without_truncation) ... ok
+
+----------------------------------------------------------------------
+Ran 29 tests in 0.223s
+
+OK
+TEST_EXIT_CODE=0
+EXIT_CODE=0

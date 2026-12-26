@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "run_id": "greenfield-2026-12-26T08-55-00-069Z",
+  "stage": "idle",
+  "round": 0,
+  "artifact": {
+    "path": "05-impl/pyproject.toml",
+    "sha": "57fb4a39eef6216c51a991a6ec71cf9bac096a957f1de24fdb4fca5fd1a8d254"
+  },
+  "counters": {
+    "zhongshu_reject": 0,
+    "shangshu_iter": 0,
+    "stage_retries": 0
+  },
+  "active_ms": 0,
+  "tasks": {
+    "RT-01": "approved",
+    "RT-02": "rejected",
+    "RT-03": "accepted_risk"
+  },
+  "asks_per_task": {},
+  "querying": null,
+  "pending_questions": [],
+  "halt_reason": null
+}

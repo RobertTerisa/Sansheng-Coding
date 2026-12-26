@@ -263,6 +263,17 @@ stateDiagram-v2
 
 > 为什么必须"复制回"：写围栏的根就是 session 的 `cwd`，`court/05-impl/` 在 run 目录之外，agent 直接写会被 `FS_SANDBOX_DENIED`。而 `restrict()` 只按工具名、**不能按路径**，所以"只写 `05-impl/`"这种路径级约束在 harness 里根本无法表达。**"agent 写 court/" 这条路是不存在的，写 court/ 只能由插件做**——这恰好和 §0 前提 1 一致。
 
+### 5.1.1 `repo/`：工作区快照（清单来源 = `git ls-files`）
+
+每个阶段还会把**人的工作区**快照进工作目录的 `repo/`，让三个部门看到真实项目，而不只是 `court/` 里那几份文书：
+
+- **Git 工作区**：清单直接问 Git（`git ls-files -z --cached`），**追踪的文件全部带入**。`.gitignore` 里的东西（`node_modules/`、`*.exe`、`__pycache__/`…）天然不进副本，不需要额外维护排除表。
+- **非 Git 工作区**：退回目录遍历，按 `WORKSPACE_EXCLUDES` 排除（`node_modules` `dist` `build` `target` `coverage` `venv` …），符号链接不跟（防环）。
+- **容错**：单个文件读不了 / 超上限 / 是子模块 / 刚被删 → **只跳过它自己**并记账，遍历继续。（老版本"撞上体积上限就把整棵树停摆"的 bug 已修：那会让快照变成"目录序的前缀"，`g` 之后的源码全丢。）
+- **可核对**：`.repo-manifest.json` 记录 `mode / tracked / files / bytes / skipped[]`。`repo/` 里到底有什么，以它为准；阶段提示词要求中书省先读清单、不得假设 `repo/` 是完整的。`describeSnapshot()` 还会把它渲染成一行摘要，**挂在批红卡 / 验收卡 / 逐条审卡的正文最前面**——"这次到底看了多少东西"必须在人对卡片负责之前就可见。
+- **白名单（`snapshotInclude`）**：`.gitignore` 里的文件不在 `git ls-files` 里，可设计文档/开发日志恰恰最该给中书省看（本项目就是 `agent_development.md`）。配 `snapshotInclude: ['agent_development.md']` 即**无论 Git 追不追踪都带进 `repo/`**；支持相对文件、相对目录（递归）、简单通配（`*` / `**` / `?`）。白名单命中会单独记账（manifest 的 `included`），卡片摘要里也会写"含白名单带入 N 个"。
+- 卷宗目录（`court/`）作为前缀排除，避免把卷宗自己递归搬进副本。
+
 ### 5.2 给什么、不给什么（靠副本 + 白名单，不靠读围栏）
 
 | 阶段 | 放进工作目录 | 白名单外的东西 |
@@ -324,7 +335,7 @@ $DSH_HOME/.agent-presets/court-zhongshu/
 
 ```yaml
 name: 中书省
-description: 架构起草；先给 2 个方案 + 推荐，输出可编译骨架
+description: 架构起草；给出 1 个方案并罗列优缺点，输出可编译骨架
 order: 20
 ```
 
@@ -350,7 +361,7 @@ order: 20
 
 | 阶段 | preset id | prompt 要点 | `restrict({ allow })` 白名单（**唯一真相是 `Config.allow`**，见 §5.4） |
 |---|---|---|---|
-| 中书省 | `court-zhongshu` | 架构师；输出可编译骨架；**先给 2 个方案 + 推荐**，不要单一方案 | `read` `write` `edit` `str_replace_editor` `glob` |
+| 中书省 | `court-zhongshu` | 架构师；输出可编译骨架；**只给 1 个方案，并罗列优缺点**（不再要求 2 个方案 + 推荐） | `read` `write` `edit` `str_replace_editor` `glob` |
 | 门下省 | `court-menxia` | 红队；**每条意见必须带证据与可执行验收**，否则丢弃 | `read` `glob` `bash` |
 | 尚书省 | `court-shangshu` | 工程师；只按 `04-todo.json` 改，禁止重构架构 | `read` `write` `edit` `str_replace_editor` `glob` `bash` |
 
@@ -676,7 +687,7 @@ EAC 0.1.1 的 `ask()` **没有任何超时参数**（`askTimed` 是 0.2.0 才有
 | 阶段 agent 的 cwd/工具作用域是否真的隔离 | **已核实：读不隔离，写靠围栏**（`dsh-fs-sandbox` 只在写上有 fence）。所以不承诺隔离，改用 run 工作副本 + 工具白名单 + 提示词纪律，见 §5 |
 | `bash` 抹平白名单 | 中书省默认不给 `bash`；给的时候明说"白名单只是减法，不是沙箱"（§5.4） |
 | 单条 task 太多，人审到疲劳 | severity 分级 + 批量同意 minor（§4.2） |
-| 中书省一次给 2 方案会让 prompt 变长 | 接受，比空手否决划算 |
+| 中书省只给 1 个方案，可能漏掉更优解 | 接受：用"必须罗列优缺点"把权衡摊到纸面上；选不选由人在批红卡上把关（不满意就 reject 重来） |
 | 话筒 agent 被误用成"第四个会撒谎的大臣" | 硬约束：永不 `followup`/`steer`/`inject`、不 mount preset、不给工具（§6.4） |
 | 正文代码未经 `tsc` 类型检查、未在 harness 内实跑 | 本机离线装不上 `tsc`。`machine/journal/workspace` 已用 node 类型剥离实跑断言（§14.4）；其余四个文件只过语法。**第一次实跑就是 §11 验收顺序 1**，在那之前不要宣称"能跑" |
 | `max_active_minutes` 的计时被打点漏算 / 重载清零 | 只用一条打点路径（`agent/status`）+ 落 `meter` 事件，**重放可复算**；重载后 `ActiveClock({restoredMs: state.active_ms})` 续算（B8）。对不上就是 bug（§9.3） |

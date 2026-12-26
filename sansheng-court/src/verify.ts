@@ -104,9 +104,9 @@ export function verifyStage(
     if (arch === undefined) problems.push('缺少 02-arch.md');
     else {
       if (arch.text.trim().length < 200) problems.push(`02-arch.md 太短（${arch.text.trim().length} 字符），不像方案`);
-      // §6.2 要求"先给 2 个方案 + 推荐"
-      if (!/(方案\s*[AB1２]|方案一|方案二|Option)/iu.test(arch.text)) problems.push('02-arch.md 里没有"两个方案"的对比');
-      if (!/(推荐|建议方案|推荐方案)/iu.test(arch.text)) problems.push('02-arch.md 没有明确推荐方案');
+      // §6.2 要求"给出 1 个方案，罗列优缺点"（原为"2 个方案 + 推荐"，已由人拍板改掉）
+      if (!/(优点|优势|好处)/iu.test(arch.text)) problems.push('02-arch.md 没有列出优点（单一方案必须罗列优缺点）');
+      if (!/(缺点|劣势|不足|代价)/iu.test(arch.text)) problems.push('02-arch.md 没有列出缺点（单一方案必须罗列优缺点）');
     }
     // 中书省**不查编译证据**（用户拍板）：它交的是纸面方案 + 骨架，不强制它把东西跑通；
     // 真正的"编译证据"由尚书省交（下面 shangshu_impl 分支仍然查）。

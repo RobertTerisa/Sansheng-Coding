@@ -4,3 +4,5 @@
 2026-11-29T03:42:37.330Z   ctx.agents.get(id) === holder → true
 2026-11-29T03:42:37.330Z   roots().includes(holder)     → true
 2026-11-29T03:42:37.331Z asking（holder = 人的 session agent）…
+2026-11-29T23:30:13.434Z failed ❌ UserQuestionError: the user cancelled ask_user_question
+2026-11-29T23:30:13.435Z 方案 A：未成立（见上）

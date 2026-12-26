@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const suites = [
   ['machine.ts', 'machine.test.mjs', 35],
   ['journal.ts', 'journal.test.mjs', 8],
-  ['workspace.ts', 'workspace.test.mjs', 5],
+  ['workspace.ts', 'workspace.test.mjs', 10],
   ['verify.ts', 'verify.test.mjs', 19],
 ];
 

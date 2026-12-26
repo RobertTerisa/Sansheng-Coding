@@ -20,7 +20,7 @@ const goodTask = {
   status: 'pending',
 };
 const arch = (extra = '') =>
-  `# 架构方案\n\n${'说明文字。'.repeat(40)}\n\n## 方案 A\n...\n\n## 方案 B\n...\n\n推荐方案：A。\n${extra}`;
+  `# 架构方案\n\n${'说明文字。'.repeat(40)}\n\n## 采用的方案\n...\n\n## 优点\n实现简单，不引入新依赖。\n\n## 缺点\n吞吐一般，大文件要多占内存。\n${extra}`;
 const compileEvidence = (code = 0) => file('evidence/zhongshu_draft-compile.txt', `npm run build\nEXIT_CODE=${code}\n`);
 
 console.log('verify.ts');
@@ -89,9 +89,9 @@ await test('B9 02-arch.md 太短拦下', () => {
   assert.match(v.detail, /太短/u);
 });
 
-await test('B9 02-arch.md 只有一个方案拦下（§6.2 要求 2 个方案 + 推荐）', () => {
-  const v = verifyStage('zhongshu_draft', [file('02-arch.md', `# 架构\n\n${'说明。'.repeat(80)}\n推荐方案：这个。\n`), compileEvidence()], court);
-  assert.match(v.detail, /两个方案/u);
+await test('B9 02-arch.md 不列优缺点拦下（§6.2 要求 1 个方案 + 优缺点）', () => {
+  const v = verifyStage('zhongshu_draft', [file('02-arch.md', `# 架构\n\n${'说明。'.repeat(80)}\n就用这个方案。\n`), compileEvidence()], court);
+  assert.match(v.detail, /优缺点/u);
 });
 
 await test('B9 尚书省 既无 05-impl 源码也无工作区改动 → 拦下', () => {

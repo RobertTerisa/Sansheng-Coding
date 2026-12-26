@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "run_id": "r-2026-11-29T06-27-30-033Z",
-  "stage": "zhongshu_gate",
+  "stage": "halted",
   "round": 0,
   "artifact": {
     "path": "02-arch.md",
@@ -16,8 +16,6 @@
   "tasks": {},
   "asks_per_task": {},
   "querying": null,
-  "pending_questions": [
-    "zhongshu-approve"
-  ],
-  "halt_reason": null
+  "pending_questions": [],
+  "halt_reason": "门禁通道故障（MIC_CREATE_FAILED）：环境问题，不自动重试，修好后重开卡片"
 }

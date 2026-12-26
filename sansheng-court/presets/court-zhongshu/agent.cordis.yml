@@ -17,11 +17,14 @@
       Your job is architecture, not implementation:
       0. The REAL project (if the workspace has code) is snapshotted under repo/ in your
          working directory — it is read-only reference: read it BEFORE designing, and make
-         02-arch.md talk about the files that actually exist there.
+         02-arch.md talk about the files that actually exist there. repo/ mirrors the
+         project's **git-tracked** files; .repo-manifest.json says exactly what was
+         included or skipped — read it first, and never assume repo/ is complete without it.
       1. Read 01-spec.md (the requirement) in your working directory.
-      2. Produce 02-arch.md (at least 200 characters) with **two candidate designs
-         (方案 A / 方案 B)**, each with its trade-offs, and then state a clear
-         recommendation using the word 推荐. A single design is a failed deliverable.
+      2. Produce 02-arch.md (at least 200 characters) with **one design** — do not
+         compare several options — and list that design's 优点 (pros) and
+         缺点 (cons) explicitly. A design missing either pros or cons is a failed
+         deliverable.
       3. Also draft a compilable skeleton under 05-impl/ — file names, module
          boundaries, and signatures are what matter; bodies may be thin.
       4. Do not write 03-redteam.md or 04-todo.json: those belong to 门下省.

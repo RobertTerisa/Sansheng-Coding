@@ -9,7 +9,7 @@
  */
 
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import z from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -32,6 +32,7 @@ import {
   applyRepoDelta,
   collectOutputs,
   collectRepoDelta,
+  describeSnapshot,
   prepareWorkdir,
   snapshotWorkspace,
 } from './workspace.ts';
@@ -106,6 +107,16 @@ export const Config = z.object({
       shangshu: z.array(z.string()).default(['read', 'write', 'edit', 'str_replace_editor', 'glob', 'bash']),
     })
     .default({}),
+  /**
+   * 工作区快照的**白名单**（§5.1.1）。
+   *
+   * `.gitignore` 里的文件不会出现在 `git ls-files` 里，可设计文档、开发日志
+   * 恰恰是最该给中书省看的材料。这里写相对路径 / 相对目录 / 简单通配，
+   * 命中的文件**无论 Git 追不追踪都会带进 `repo/`**。
+   *
+   * 例：`['agent_development.md', 'docs/*.md']`（`*` 段内任意、`**` 任意层、`?` 单字符）
+   */
+  snapshotInclude: z.array(z.string()).default([]),
   maxActiveMinutes: z.number().default(180),
   maxZhongshuRounds: z.number().default(3),
   maxShangshuIters: z.number().default(5),
@@ -135,6 +146,7 @@ export interface CourtConfig {
     readonly menxia: readonly string[];
     readonly shangshu: readonly string[];
   };
+  readonly snapshotInclude: readonly string[];
   readonly maxActiveMinutes: number;
   readonly maxZhongshuRounds: number;
   readonly maxShangshuIters: number;
@@ -511,6 +523,18 @@ export function apply(ctx: Context, rawConfig: CourtConfig): void {
     }
   }
 
+  /**
+   * 取某阶段的工作区快照摘要，供门禁卡正文使用。
+   *
+   * @param stage - 阶段名（`.runs/<runId>/<stage>/`）
+   * @returns 一行摘要；没有 run 或没有清单时 null
+   */
+  function snapshotLineOf(stage: string): string | null {
+    const runId = state.run_id;
+    if (runId === null) return null;
+    return describeSnapshot(join(courtDir, '.runs', runId, stage));
+  }
+
   /** 阶段提示词：只放"这一阶段该知道的"，其余靠工作副本 */
   function stagePrompt(stage: string, round: number, iter: number): string {
     const head = [
@@ -519,7 +543,7 @@ export function apply(ctx: Context, rawConfig: CourtConfig): void {
       '不要试图访问工作目录之外的路径——那里没有给你准备任何东西。',
     ];
     if (stage === 'zhongshu_draft') {
-      return [...head, `当前是第 ${round + 1} 轮。`, '先给 2 个方案 + 推荐，再输出可编译骨架到 02-arch.md。'].join('\n');
+      return [...head, `当前是第 ${round + 1} 轮。`, '给出 1 个方案并罗列它的优缺点，再输出可编译骨架到 02-arch.md。'].join('\n');
     }
     if (stage === 'menxia_review') {
       return [
@@ -623,12 +647,23 @@ export function apply(ctx: Context, rawConfig: CourtConfig): void {
     // 丁：把**人的工作区**快照进副本的 repo/，三个部门从此看到真实项目
     const workspaceRoot = dirname(courtDir);
     try {
-      const snap = snapshotWorkspace(workspaceRoot, runDir);
-      if (snap.truncated !== undefined) {
-        ctx.logger.warn(`[court] 工作区快照被截断：${snap.truncated}`);
-      }
-      if (snap.files > 0) {
-        ctx.logger.info(`[court] 已把工作区 ${workspaceRoot} 的快照带入副本（${snap.files} 个文件 / ${snap.bytes} 字节）→ repo/`);
+      // 卷宗目录本身要排除：否则 court/ 被提交进 Git 时，快照会把卷宗自己递归搬进 repo/
+      const courtRel = relative(workspaceRoot, courtDir).split('\\').join('/');
+      const exclude = courtRel !== '' && courtRel !== '.' && !isAbsolute(courtRel) && !courtRel.startsWith('..') ? [courtRel] : [];
+      const snap = snapshotWorkspace(workspaceRoot, runDir, undefined, {
+        exclude,
+        include: config.snapshotInclude,
+      });
+      if (snap.truncated !== undefined) ctx.logger.warn(`[court] ${snap.truncated}`);
+      if (snap.files === 0) {
+        ctx.logger.warn(`[court] 工作区 ${workspaceRoot} 没有可带入副本的文件（repo/ 为空）`);
+      } else {
+        const source = snap.mode === 'git' ? `git ls-files ${snap.tracked} 个追踪文件` : '目录遍历（非 Git 工作区）';
+        ctx.logger.info(
+          `[court] 已把工作区 ${workspaceRoot} 的快照带入副本（${snap.files} 个文件 / ${snap.bytes} 字节；来源：${source}` +
+            `${snap.included.length > 0 ? `；白名单带入 ${snap.included.length} 个` : ''}` +
+            `${snap.skipped.length > 0 ? `；跳过 ${snap.skipped.length} 个` : ''}）→ repo/`,
+        );
       }
     } catch (error) {
       ctx.logger.warn(`[court] 工作区快照失败（不影响流程）：${errorText(error)}`);
@@ -821,7 +856,9 @@ export function apply(ctx: Context, rawConfig: CourtConfig): void {
       const taskId = pending[0];
       const total = Object.keys(state.tasks).length;
       const position = total - pending.length + 1;
-      const question = taskReviewQuestion(taskId, formatTaskDetail(todo, taskId), artifact.sha, position, total);
+      const snapshotLine = snapshotLineOf('menxia_review');
+      const taskDetail = [snapshotLine, formatTaskDetail(todo, taskId)].filter((line) => line !== null).join('\n\n');
+      const question = taskReviewQuestion(taskId, taskDetail, artifact.sha, position, total);
       ctx.logger.info(`[court] 逐条审：发第 ${position}/${total} 张卡（${taskId}）`);
 
       const outcome = await ensureGate().ask([question], runAbort.signal, humanAgent);
@@ -882,7 +919,10 @@ export function apply(ctx: Context, rawConfig: CourtConfig): void {
       return;
     }
     const label = id === 'zhongshu' ? ZHONGSHU_APPROVE : SHANGSHU_APPROVE;
-    const detail = (readArtifact(courtDir, artifact.path) ?? '').slice(0, 8_000);
+    // 卡片正文最前面挂一行工作区快照摘要：批红之前就该看见"这次到底看了多少东西"
+    const snapshotLine = snapshotLineOf(id === 'zhongshu' ? 'zhongshu_draft' : 'shangshu_impl');
+    const artifactText = (readArtifact(courtDir, artifact.path) ?? '').slice(0, 8_000);
+    const detail = snapshotLine === null ? artifactText : `${snapshotLine}\n\n${artifactText}`;
     const question = planReviewQuestion(
       id === 'zhongshu' ? 'zhongshu-approve' : 'shangshu-accept',
       id === 'zhongshu' ? '批准这份架构方案吗？' : '验收这次实现吗？',
