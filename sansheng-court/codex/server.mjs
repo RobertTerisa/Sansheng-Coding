@@ -145,7 +145,7 @@ async function handle(message) {
       result: {
         protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'sansheng-court-codex', version: '0.4.0' },
+        serverInfo: { name: 'sansheng-court-codex', version: '0.4.1' },
         instructions: 'Use court_draft_greenfield only when a human is available. Always send draft_message to the conversation before court_review_zhongshu, and always send acceptance_message before court_review_shangshu. Only the human form answer can approve or reject a stage.',
       },
     });
@@ -162,7 +162,8 @@ async function handle(message) {
   }
   if (message.method === 'tools/call') {
     try {
-      send({ jsonrpc: '2.0', id: message.id, result: await callTool(message.params?.name, message.params?.arguments ?? {}, message.params?._meta ?? {}) });
+      const progressToken = message.params?._meta?.progressToken ?? message.params?.progressToken;
+      send({ jsonrpc: '2.0', id: message.id, result: await callTool(message.params?.name, message.params?.arguments ?? {}, { progressToken }) });
     } catch (error) {
       process.stderr.write(`[sansheng] tool error: ${error?.stack ?? error}\n`);
       send({ jsonrpc: '2.0', id: message.id, result: textResult(error instanceof Error ? error.message : String(error), true) });

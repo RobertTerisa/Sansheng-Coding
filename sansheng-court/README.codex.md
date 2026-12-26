@@ -1,4 +1,4 @@
-# Sansheng-Coding for Codex（绿地版 0.4.0）
+# Sansheng-Coding for Codex（绿地版 0.4.1）
 
 `package.json` 的入口已改为 `codex/server.mjs`。旧 EAC/Cordis 文件仍留在源码树作迁移对照，但安装器和 Codex 运行时都不加载它们。
 
@@ -42,6 +42,10 @@ node sansheng-court/install.mjs
 中书批红使用三个原生字段：`同意`、`拒绝`、`拒绝理由`。前两项是两个独立的布尔选择，因此可以同时选；当前 TUI 用 True/False 显示。同时选同意和拒绝按拒绝处理；拒绝时理由为空或两项都未选，服务端会拒绝提交并在短卡内提示，不推进状态。批准后继续原门下逐条审与尚书施工；拒绝则中书按理由生成修订草稿并再次返回给总 agent 展示。
 
 门下裁决全部结束后，尚书完成实现、测试和 `evidence/shangshu_impl-compile.txt`，状态停在 `shangshu_gate`。控制器返回 `acceptance_message`，其中包含实现摘要、最终交付文件清单和完整验证证据。总 agent 必须先把 `acceptance_message` 发到当前对话区，再调用 `court_review_shangshu` 打开短验收卡。该卡复用同一组同意/拒绝/理由规则；拒绝会带着人的修改指令重新运行尚书，并把修订后的候选报告再次返回展示；只有批准后才执行宿主交付。
+
+### 后台进度反馈
+
+长工具调用接收 Codex 提供的 MCP progress token，并发送标准 `notifications/progress`。外层阶段状态和 worker 的 commentary、回合完成事件会转成简短进度；worker 无输出时每 15 秒发一次持续秒数心跳。进度同时继续写本地 stderr/日志，方便前端未渲染时核对。
 
 交付后项目结构为：
 
