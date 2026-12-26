@@ -1,4 +1,4 @@
-# Sansheng-Coding for Codex（绿地版 0.4.1）
+# Sansheng-Coding for Codex（绿地版 0.5.0）
 
 `package.json` 的入口已改为 `codex/server.mjs`。旧 EAC/Cordis 文件仍留在源码树作迁移对照，但安装器和 Codex 运行时都不加载它们。
 
@@ -26,7 +26,7 @@ node sansheng-court/install.mjs
 4. 将工具超时设为 1800 秒，并把发现的 Codex CLI 绝对路径写入 MCP 的 `CODEX_BIN` 环境变量；
 5. 用 Codex CLI 回读配置确认注册成功，再启动安装副本做 MCP `initialize` / `tools/list` 自检，写 `install-receipt.json` 与 `install-manifest.json`。
 
-在**新开的 Codex 会话**里，工具清单应出现 `court_draft_greenfield`、`court_review_zhongshu`、`court_review_shangshu` 和 `court_status`。首次调用 MCP 时 Codex 会先询问工具授权；选 Always allow 后，才进入三省业务表单。
+在**新开的 Codex 会话**里，工具清单应出现 `court_draft_greenfield`、`court_review_zhongshu`、`court_run_menxia`、`court_run_shangshu`、`court_review_shangshu` 和 `court_status`。首次调用 MCP 时 Codex 会先询问工具授权；选 Always allow 后，才进入三省业务表单。
 
 ## 使用
 
@@ -39,7 +39,9 @@ node sansheng-court/install.mjs
 
 先调用 `court_draft_greenfield`。目标必须是新目录或空目录；控制器拒绝覆盖已有项目，这是第一步的边界。该工具只跑中书并返回 `draft_message`。总 agent 必须先把 `draft_message` 完整发到当前对话区，再调用 `court_review_zhongshu` 打开短批红卡。
 
-中书批红使用三个原生字段：`同意`、`拒绝`、`拒绝理由`。前两项是两个独立的布尔选择，因此可以同时选；当前 TUI 用 True/False 显示。同时选同意和拒绝按拒绝处理；拒绝时理由为空或两项都未选，服务端会拒绝提交并在短卡内提示，不推进状态。批准后继续原门下逐条审与尚书施工；拒绝则中书按理由生成修订草稿并再次返回给总 agent 展示。
+中书批红使用三个原生字段：`同意`、`拒绝`、`拒绝理由`。前两项是两个独立的布尔选择，因此可以同时选；当前 TUI 用 True/False 显示。同时选同意和拒绝按拒绝处理；拒绝时理由为空或两项都未选，服务端会拒绝提交并在短卡内提示，不推进状态。批准只落账并立即返回 `zhongshu_approved`，总 agent 随后单独调用 `court_run_menxia`；拒绝则中书按理由生成修订草稿并再次返回给总 agent 展示。
+
+门下全部裁决后，`court_run_menxia` 返回 `menxia_approved`，总 agent 单独调用 `court_run_shangshu`。尚书候选报告返回后先展示，再用 `court_review_shangshu` 做短验收。批准直接交付；拒绝仅落账并返回 `shangshu_revision_requested`，总 agent 带修改指令调用 `court_run_shangshu` 重做。人工决定调用不再夹带长施工，避免“已经点同意但总 agent 几分钟收不到结果”的假空转。
 
 门下裁决全部结束后，尚书完成实现、测试和 `evidence/shangshu_impl-compile.txt`，状态停在 `shangshu_gate`。控制器返回 `acceptance_message`，其中包含实现摘要、最终交付文件清单和完整验证证据。总 agent 必须先把 `acceptance_message` 发到当前对话区，再调用 `court_review_shangshu` 打开短验收卡。该卡复用同一组同意/拒绝/理由规则；拒绝会带着人的修改指令重新运行尚书，并把修订后的候选报告再次返回展示；只有批准后才执行宿主交付。
 

@@ -38,7 +38,7 @@ const tools = [
   {
     name: 'court_review_zhongshu',
     description:
-      'Step 2 after draft_message has been shown in the conversation. Opens a SHORT native Codex multi-select Zhongshu review card. Approve continues through the unchanged Menxia per-task review and Shangshu implementation, then STOPS at shangshu_gate and returns acceptance_message; it does not deliver yet. The assistant MUST send acceptance_message to the conversation and then call court_review_shangshu. Reject requires a reason and regenerates a revised Zhongshu draft for conversation display. Selecting both agree and reject is treated as reject.',
+      'Step 2 after draft_message has been shown. Opens a SHORT multi-select Zhongshu card and returns IMMEDIATELY after the human decision. Approve persists zhongshu approval and returns phase=zhongshu_approved with next_action court_run_menxia; it must not keep the human waiting through downstream workers. Reject with reason regenerates a revised Zhongshu draft. Both agree and reject means reject.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -50,9 +50,32 @@ const tools = [
     },
   },
   {
+    name: 'court_run_menxia',
+    description:
+      'Step 3 after Zhongshu approval. Runs the unchanged Menxia review worker and each per-task native review card, then returns immediately when all tasks are decided (phase=menxia_approved). It does NOT start Shangshu in the same call. The assistant must continue with court_run_shangshu.',
+    inputSchema: {
+      type: 'object', properties: { project_dir: { type: 'string' }, model: { type: 'string' } },
+      required: ['project_dir'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'court_run_shangshu',
+    description:
+      'Step 4 after all Menxia tasks are decided, or after a Shangshu rejection. If needed applies submit, runs Shangshu implementation and tests, stops at shangshu_gate, and returns phase=shangshu_acceptance_ready with acceptance_message. The assistant MUST send acceptance_message to the conversation and then call court_review_shangshu.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_dir: { type: 'string' },
+        feedback: { type: 'string', description: 'Human rejection/modification reason when rerunning after Shangshu review rejection.' },
+        model: { type: 'string' },
+      },
+      required: ['project_dir'], additionalProperties: false,
+    },
+  },
+  {
     name: 'court_review_shangshu',
     description:
-      'Step 3 after acceptance_message has been shown in the conversation. Opens a SHORT native Codex multi-select Shangshu acceptance card. Approve delivers the accepted files to project_dir. Reject requires a modification reason, reruns Shangshu, and returns a revised acceptance_message that the assistant must show in the conversation before calling this tool again. Selecting both agree and reject is treated as reject. Never call this before displaying acceptance_message.',
+      'Step 5 after acceptance_message has been shown. Opens a SHORT Shangshu acceptance card and returns immediately after the human decision. Approve delivers the accepted files and returns phase=delivered. Reject with reason persists shangshu_impl and returns phase=shangshu_revision_requested with next_action court_run_shangshu(feedback); it does not block inside this review call. Both agree and reject means reject.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -108,7 +131,7 @@ async function callTool(name, args = {}, meta = {}) {
     const tail = readFileSync(join(courtDir, 'journal.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-8).map((x) => JSON.parse(x));
     return textResult({ project_dir: projectDir, replayed_from_journal: true, state: loaded.state, journal_tail: tail });
   }
-  if (name === 'court_draft_greenfield' || name === 'court_review_zhongshu' || name === 'court_review_shangshu') {
+  if (['court_draft_greenfield', 'court_review_zhongshu', 'court_run_menxia', 'court_run_shangshu', 'court_review_shangshu'].includes(name)) {
     const reportProgress = createProgressReporter(meta.progressToken);
     reportProgress('三省流程已启动，正在准备当前阶段');
     const court = new GreenfieldCourt({
@@ -124,6 +147,8 @@ async function callTool(name, args = {}, meta = {}) {
     });
     if (name === 'court_draft_greenfield') return textResult(await court.startDraft());
     if (name === 'court_review_zhongshu') return textResult(await court.reviewZhongshu());
+    if (name === 'court_run_menxia') return textResult(await court.runMenxia());
+    if (name === 'court_run_shangshu') return textResult(await court.runShangshu(args.feedback));
     return textResult(await court.reviewShangshu());
   }
   return textResult(`未知工具：${name}`, true);
@@ -145,8 +170,8 @@ async function handle(message) {
       result: {
         protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'sansheng-court-codex', version: '0.4.1' },
-        instructions: 'Use court_draft_greenfield only when a human is available. Always send draft_message to the conversation before court_review_zhongshu, and always send acceptance_message before court_review_shangshu. Only the human form answer can approve or reject a stage.',
+        serverInfo: { name: 'sansheng-court-codex', version: '0.5.0' },
+        instructions: 'Follow next_action after every intermediate phase. Review tools return immediately after the human decision; worker tools must be separate calls. Always show draft_message before Zhongshu review and acceptance_message before Shangshu review. Only phase=delivered is final.',
       },
     });
     return;

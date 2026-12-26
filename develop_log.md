@@ -2,7 +2,7 @@
 
 > 整理日期：2026-12-26  
 > 整理来源：迁移前的 `README.md`、`readme_body.md`、`agent_development.md`、`sansheng-court/README.codex.md`、当前源码与实跑回执  
-> 当前版本：Codex 绿地版 `0.4.1`  
+> 当前版本：Codex 绿地版 `0.5.0`  
 > 当前分支状态：`dev/author`，已提交基线为 `488c37f`；Codex 迁移、安装器和绿地交付实跑仍是工作区改动，尚未提交  
 > 排序规则：现行规格与当前待办不按日期排序；关键决策、实施记录、历史归档索引按新→旧排列  
 > 状态口径：区分「当前实现」「保留设计」「待实施」；旧 EAC 文档中的承诺不会自动算作 Codex 版已实现能力  
@@ -26,9 +26,10 @@
 | 最终交付 | 只有尚书验收卡由人提交批准后，宿主才把 `05-impl/` 内容复制到绿地项目根目录 | 已实施并实跑 |
 | 最终编译证据 | 尚书交 `evidence/shangshu_impl-compile.txt`，必须包含来自成功命令的独立 `EXIT_CODE=0` | 现行 |
 | Codex 入口 | `sansheng-court/package.json` 的 `main` 为 `codex/server.mjs`；旧 `src/index.ts` 仅为 EAC 历史实现 | 已实施 |
-| MCP 工具 | `court_draft_greenfield`、`court_review_zhongshu`、`court_review_shangshu`、`court_status` | 0.4.1 已实施并安装自检 |
-| 前端进度 | 长工具调用发送标准 MCP `notifications/progress`；worker 模型进度 + 15 秒心跳同时写 stderr/日志 | 0.4.1 协议层已实发，待 Desktop 实际展示复验 |
-| 安装方式 | `node sansheng-court/install.mjs`；自动查找 Codex CLI，复制到 `$CODEX_HOME/sansheng-court-codex`，直接写 Codex 配置挂载并传递 CLI 绝对路径 | 0.4.1 已实施并验证 |
+| MCP 工具 | `court_draft_greenfield`、`court_review_zhongshu`、`court_run_menxia`、`court_run_shangshu`、`court_review_shangshu`、`court_status` | 0.5.0 已实施并安装自检 |
+| 人工决定边界 | 中书/尚书 review 工具只处理人的决定并立即返回；门下/尚书长施工由独立 worker 工具调用推进 | 0.5.0 已实施；中书批准即时返回 8 ms 复验 |
+| 前端进度 | 长工具调用发送标准 MCP `notifications/progress`；worker 模型进度 + 15 秒心跳同时写 stderr/日志 | 0.4.1 起协议层实发；0.5.0 继续保留 |
+| 安装方式 | `node sansheng-court/install.mjs`；自动查找 Codex CLI，复制到 `$CODEX_HOME/sansheng-court-codex`，直接写 Codex 配置挂载并传递 CLI 绝对路径 | 0.5.0 已实施并验证 |
 | 工具超时 | 安装器为 `mcp_servers.sansheng_court` 写 `tool_timeout_sec = 1800` | 已实施 |
 | 绿地守卫 | 目标目录必须不存在或为空（忽略 `.sansheng`）；已有 Court 记录或普通文件时拒绝覆盖 | 已实施 |
 | 状态权威 | 沿用 `machine.ts` 纯函数状态机；状态变化由宿主控制器校验并写 WAL | 现行 |
@@ -232,6 +233,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 | D-026-10 | 2026-12-26 | Codex 0.3.0 | 中书草稿不塞进询问卡：`court_draft_greenfield` 把完整草稿返回总 agent，由总 agent 发到对话区；`court_review_zhongshu` 再开短多选卡。同意/拒绝独立布尔，同时选自动拒绝，拒绝必须带理由；门下与尚书流程不改 | 已实施并原生烟测 | 解决中书询问卡过长与批红选项不足；完整流程仍由后续验收补齐 |
 | D-026-11 | 2026-12-26 | Codex 0.4.0 | 尚书验收卡同样瘦身：尚书施工完成先返回完整 `acceptance_message`，总 agent 发到对话区后再开短多选验收卡；拒绝带修改指令并退回重做，批准才交付。门下逐条审与尚书 worker/证据规则不改 | 已实施并安装自检 | 解决尚书验收卡被文件清单和证据撑满；复用中书分类规则 |
 | D-026-12 | 2026-12-26 | Codex 0.4.1 | 长 MCP 调用不再只写 stderr/日志：读取 `_meta.progressToken` 并发送标准 `notifications/progress`，转发阶段状态、worker commentary/模型回合，无输出时每 15 秒心跳 | 已实施；协议实发通过，Desktop 展示待复验 | 解决后台长时间施工而前端无反馈；不改审批与阶段逻辑 |
+| D-026-13 | 2026-12-26 | Codex 0.5.0 | 人工 review 调用必须短返回：中书/尚书批准即时落账返回；门下/尚书 worker 拆成 `court_run_menxia`、`court_run_shangshu` 独立调用；尚书拒绝只落账返回修改指令，不在 review 内继续长施工 | 已实施并安装自检 | 修正“已点同意但总 agent 等整段下游施工才收到工具返回”的假空转与对话被杀 |
 | D-026-06 | 2026-12-26 | Codex 0.2.0 | 外层 MCP 中嵌套 worker 无法申请 Windows 沙箱时，先以独立目录 + 登记产物 + 人工验收推进，并公开限制 | 现行临时方案 | T-006 继续解决 |
 | D-026-05 | 2026-12-26 | `install.mjs` | 安装器是唯一挂载入口；复制生产文件到 `$CODEX_HOME`，注册安装副本、设置长超时并自检 | 已实施，挂载细节由 D-026-08 细化 | 取代 POC 源码直接注册 |
 | D-026-04 | 2026-12-26 | MCP elicitation | Codex 门禁改用原生 MCP form；只有人的表单内容能推进，模型只能发起工具调用 | 已实施 | 替代 EAC `ctx.userQuestions.ask` + 话筒 agent，保留人工信任边界 |
@@ -258,7 +260,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 
 | 提交 | 分支 | 内容 | 状态 |
 |---|---|---|---|
-| 未提交工作区 | `dev/author` | Codex 0.4.1、MCP 前端进度、总 agent 草稿/候选展示、短批红/验收卡、安装器与文档 | 当前 |
+| 未提交工作区 | `dev/author` | Codex 0.5.0、短人工决定调用、独立施工调用、MCP 前端进度、总 agent 文本展示、安装器与文档 | 当前 |
 | `488c37f` | `dev/author` / `origin/dev/author` | EAC v1.0 发布基线 | 已提交 |
 | `88647b7` | `main` / `origin/main` | 第一次提交 | 已提交 |
 
@@ -369,6 +371,14 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 - 修复：`tools/call` 读取 `_meta.progressToken`，server 发 `notifications/progress`（递增 progress + 可读 message）。阶段启动/产物入账/状态切换映射为中文阶段提示。
 - worker 侧解析 `codex exec --json`：模型回合开始/完成、agent_message commentary 转成简短进度；没有事件时每 15 秒发“worker 正在运行，已持续 N 秒”心跳。stderr/日志保留作为兜底。
 - 验证：手工 MCP 客户端带 progress token 调用工具，stdout 实际收到 `notifications/progress`，随后正常收到工具结果；未进行 Desktop 长任务目视复验，需下一次真实运行确认前端具体呈现样式。
+
+### 4.12 人工决定快速返回（2026-12-26，0.5.0）
+
+- 新现场证据：用户点同意后 `.sansheng/journal.jsonl` 已有 human approve seq16，state 已到 `menxia_review`，门下 worker 也已启动；说明同意没有丢失。但总 agent 未收到工具返回，因为旧 `court_review_zhongshu` 在同一调用内继续同步跑门下/尚书；数分钟后前端像空转，对话被终止时嵌套 codex 子进程甚至仍存活。
+- 结论：0.4.1 progress 心跳只能改善可见性，不能消除单次调用过长；人工 review 调用不能夹带下游长施工。
+- 0.5.0 调用链：`court_draft_greenfield`（中书施工）→ `court_review_zhongshu`（短决定，立即返回 `zhongshu_approved`）→ `court_run_menxia`（门下 worker + 原逐条短卡，返回 `menxia_approved`）→ `court_run_shangshu`（尚书施工，返回 `shangshu_acceptance_ready`）→ `court_review_shangshu`（短决定）。批准即时交付/返回；拒绝仅落账并返回 `shangshu_revision_requested`，由总 agent 带 feedback 调 `court_run_shangshu` 重做。
+- 门下逐条审 worker/prompt/verdict 未改，尚书 worker/证据/交付规则未改；只拆调用边界。
+- 验证：用停在 `zhongshu_gate` 的真实烟测项目以 `{agree:true,reject:false}` 调 `reviewZhongshu`，8 ms 返回 `phase=zhongshu_approved`、下一工具 `court_run_menxia`，没有启动任何下游 worker；安装器 0.5.0 自检列出六个工具。旧长调用若已在后台残留，需结束旧进程后开新 Codex 会话加载新版。
 
 ---
 

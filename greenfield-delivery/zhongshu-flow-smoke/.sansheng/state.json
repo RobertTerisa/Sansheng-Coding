@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "run_id": "greenfield-2026-12-26T10-53-00-404Z",
-  "stage": "zhongshu_gate",
+  "stage": "menxia_review",
   "round": 0,
   "artifact": {
     "path": "02-arch.md",
@@ -16,8 +16,6 @@
   "tasks": {},
   "asks_per_task": {},
   "querying": null,
-  "pending_questions": [
-    "zhongshu-approve"
-  ],
+  "pending_questions": [],
   "halt_reason": null
 }

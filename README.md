@@ -2,7 +2,7 @@
 
 Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把一次代码交付拆成三省职责：**中书省**提设计决策并搭出可执行骨架，**门下省**同时审决策和代码并列出问题，**人**逐条决定哪些意见要处理，**尚书省**再补全实现和验证证据。只有人最终验收通过后，宿主才把文件交付到项目目录。
 
-当前发布的是 **Codex 绿地版 0.4.1**：已能从空目录创建一个项目并完成真实交付。修改已有仓库和与 Git 历史持续对照属于后续两步，尚未实现。
+当前发布的是 **Codex 绿地版 0.5.0**：已能从空目录创建一个项目并完成真实交付。修改已有仓库和与 Git 历史持续对照属于后续两步，尚未实现。
 
 > 设计原则：模型可以起草、审阅和实现，但不能替人推进门禁、批准验收或决定哪些风险由人承担。
 
@@ -82,9 +82,10 @@ spec 用：在这里写清目标、语言、运行方式、输入输出、错误
 2. **总 agent 把完整 `draft_message` 发到对话区**，不把长草稿塞进询问卡片；
 3. 总 agent 再调用 `court_review_zhongshu`，出现短批红卡。同意与拒绝是两个可独立选择的布尔项：可只选同意、只选拒绝，或同时选择；同时选择按拒绝处理。拒绝必须写理由，理由为空或两项都未选不会提交状态；
 4. 人批准后才启动门下；若拒绝，中书按理由重出草稿，总 agent 再把修订稿发到对话区，再次打开短卡；
-5. 门下逐条审保持原流程：每条意见各一张短裁决卡；
-6. 尚书按批准清单实现并运行测试后停在 `shangshu_gate`，把实现摘要、最终文件清单和**完整验证证据**作为 `acceptance_message` 返回；总 agent 必须先把这份候选报告发到对话区；
-7. 总 agent 再调用 `court_review_shangshu`，出现短验收卡，规则与中书相同：同意/拒绝独立布尔，同时选按拒绝，拒绝必须写修改理由；拒绝会退回尚书重做并重新展示候选报告，批准后宿主才把最终文件复制到项目根目录。
+5. `court_review_zhongshu` 只处理人工决定并**立即返回**：批准落账为 `zhongshu_approved`，不会在该工具里继续跑门下、尚书。总 agent 再调用长任务 `court_run_menxia`；
+6. `court_run_menxia` 跑门下 worker，并保持原逐条短裁决卡，全部决完后立即返回 `menxia_approved`，不在同一调用中启动尚书；
+7. 总 agent 调用 `court_run_shangshu`，尚书按批准清单实现并运行测试后停在 `shangshu_gate`，返回实现摘要、文件清单和完整验证证据 `acceptance_message`；总 agent 先把报告发到对话区；
+8. 总 agent 调用 `court_review_shangshu`，短验收卡规则与中书相同并立即返回：批准直接交付；拒绝只落账退回，不在验收工具里继续重做。若拒绝，总 agent 带修改指令调用 `court_run_shangshu` 重做并再次展示候选报告。
 
 运行耗时取决于模型与项目大小。工具超时为 1800 秒；它仍可能需要数分钟，期间请等待原生表单出现。
 
@@ -164,7 +165,7 @@ python -B -m unittest discover -s "$repo\greenfield-delivery\linestats\tests" -v
 ## 文档与源码索引
 
 - [develop_log.md](develop_log.md)：现行权威规格、当前待办、关键决策、真实实施记录与历史归档索引。
-- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.4.1 运行细节和文件布局。
+- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.5.0 运行细节和文件布局。
 - [sansheng-court/codex/server.mjs](sansheng-court/codex/server.mjs)：MCP 工具入口。
 - [sansheng-court/codex/controller.mjs](sansheng-court/codex/controller.mjs)：绿地三省控制器。
 - [sansheng-court/install.mjs](sansheng-court/install.mjs)：安装、挂载与自检程序。

@@ -4,3 +4,4 @@
 {"at":"2026-12-26T10:54:54.205Z","message":"zhongshu_draft 产物已过验收门","data":{"files":["02-arch.md","05-impl/cli.py","05-impl/greet.py","05-impl/README.md","05-impl/tests/test_cli_contract.py","05-impl/tests/test_greet_contract.py","05-impl/tests/__init__.py"]}}
 {"at":"2026-12-26T10:54:54.208Z","message":"state","data":{"event":"stage_done","seq":10,"stage":"zhongshu_gate"}}
 {"at":"2026-12-26T11:01:43.916Z","message":"state","data":{"event":"gate_cancelled","seq":11,"stage":"zhongshu_gate"}}
+{"at":"2026-12-26T12:27:38.023Z","message":"state","data":{"event":"approve","seq":12,"stage":"menxia_review"}}

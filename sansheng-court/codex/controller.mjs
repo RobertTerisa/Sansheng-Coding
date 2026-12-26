@@ -376,14 +376,32 @@ export class GreenfieldCourt {
       this.apply({ kind: 'approve', gate: 'zhongshu', sha: this.state.artifact.sha }, {
         actor: 'human', op: 'approve', cause: '原生多选表单批准中书决策与骨架', sha: this.state.artifact.sha,
       });
-      return await this.finishAfterZhongshuApproval();
+      return {
+        ok: true,
+        is_final: false,
+        phase: 'zhongshu_approved',
+        run_id: this.runId,
+        project_dir: this.projectDir,
+        stage: this.state.stage,
+        approved_sha: this.state.artifact?.sha ?? null,
+        next_action: {
+          tool: 'court_run_menxia',
+          arguments: { project_dir: this.projectDir },
+          instruction: '中书批准已落账。立即调用 court_run_menxia 启动门下审阅；不要把本结果当最终完成。',
+        },
+      };
     }
   }
 
-  async finishAfterZhongshuApproval() {
-    // 门下省与尚书省流程保持原样。
-    let review = await this.runStage('menxia_review');
-    if (!review.ok) throw new Error(`门下省失败：${review.reason}`);
+  async runMenxia() {
+    this.loadExisting();
+    if (this.state.stage === 'menxia_review') {
+      const review = await this.runStage('menxia_review');
+      if (!review.ok) throw new Error(`门下省失败：${review.reason}`);
+    } else if (this.state.stage !== 'menxia_per_task' && this.state.stage !== 'menxia_query') {
+      throw new Error(`当前状态为 ${this.state.stage}，不能运行门下阶段`);
+    }
+    // 逐条审流程保持原样。
     while (this.state.stage === 'menxia_per_task' || this.state.stage === 'menxia_query') {
       if (this.state.stage === 'menxia_query') {
         const q = await this.runStage('menxia_query');
@@ -426,10 +444,36 @@ export class GreenfieldCourt {
       this.appendDecision(`门下省逐条审 ${taskId}：${verdictZh}${reason ? `｜${reason}` : ''}`);
     }
     if (this.state.stage !== 'menxia_per_task') throw new Error(`逐条审结束在意外阶段 ${this.state.stage}`);
-    this.apply({ kind: 'submit' }, { actor: 'human', op: 'stage', cause: '所有意见已由人裁决，交尚书省' });
+    if (Object.values(this.state.tasks).some((status) => status === 'pending')) {
+      throw new Error('逐条审返回后仍有 pending 任务');
+    }
+    return {
+      ok: true,
+      is_final: false,
+      phase: 'menxia_approved',
+      run_id: this.runId,
+      project_dir: this.projectDir,
+      stage: this.state.stage,
+      task_decisions: this.state.tasks,
+      next_action: {
+        tool: 'court_run_shangshu',
+        arguments: { project_dir: this.projectDir },
+        instruction: '门下逐条裁决已全部落账。立即调用 court_run_shangshu 交尚书施工。',
+      },
+    };
+  }
 
-    // 尚书省：实现完成后先返回候选报告给总 agent，不直接把证据塞进询问卡。
-    return await this.runShangshuToAcceptance();
+  async runShangshu(feedback = '') {
+    this.loadExisting();
+    if (this.state.stage === 'menxia_per_task') {
+      if (Object.values(this.state.tasks).some((status) => status === 'pending')) {
+        throw new Error('门下仍有未决任务，不能进入尚书');
+      }
+      this.apply({ kind: 'submit' }, { actor: 'human', op: 'stage', cause: '所有意见已由人裁决，交尚书省' });
+    } else if (this.state.stage !== 'shangshu_impl') {
+      throw new Error(`当前状态为 ${this.state.stage}，不能运行尚书阶段`);
+    }
+    return await this.runShangshuToAcceptance(feedback);
   }
 
   async runShangshuToAcceptance(feedback = '') {
@@ -527,10 +571,20 @@ export class GreenfieldCourt {
           actor: 'human', op: 'reject', cause: choice.bothSelected ? `同意与拒绝同时选择，自动拒绝｜${choice.reason}` : choice.reason, sha: this.state.artifact.sha,
         });
         if (this.state.stage !== 'shangshu_impl') throw new Error(`尚书验收否决后状态异常：${this.state.stage}`);
-        const revised = await this.runShangshuToAcceptance(choice.reason);
-        if (!revised.ok) return revised;
-        // runShangshuToAcceptance rebuilt the report for the new artifact.
-        return this.acceptanceForConversation(true, choice.reason);
+        return {
+          ok: true,
+          is_final: false,
+          phase: 'shangshu_revision_requested',
+          run_id: this.runId,
+          project_dir: this.projectDir,
+          stage: this.state.stage,
+          rejected_reason: choice.reason,
+          next_action: {
+            tool: 'court_run_shangshu',
+            arguments: { project_dir: this.projectDir, feedback: choice.reason },
+            instruction: '退回修改已落账。立即调用 court_run_shangshu 并传入该修改指令，不要把本结果当最终完成。',
+          },
+        };
       }
       this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
         actor: 'human', op: 'approve', cause: '原生多选验收表单通过，授权宿主落盘', sha: this.state.artifact.sha,
