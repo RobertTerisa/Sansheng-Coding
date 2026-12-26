@@ -172,8 +172,9 @@ export class GreenfieldCourt {
         '角色：门下省。你审阅决策和骨架，不修改或补全代码。',
         '读取 01-spec.md、02-arch.md、05-impl/；需要时运行轻量检查取得证据。',
         '实际写出 03-redteam.md 和 04-todo.json。',
-        '04-todo.json 必须是 {"schema_version":1,"tasks":[...]}；至少 1 条、最多 3 条，每条必须有非空字符串字段 id/severity/title/claim/evidence/accept。severity 只能用 blocker|major|minor。',
-        '意见应聚焦骨架中真实的契约缺口、风险或需要尚书落实并验证的事项；不要把“函数体故意很薄”本身当成严重缺陷，除非它破坏可编译性或关键接口。每条必须可执行、可验收。',
+        '04-todo.json 必须是 {"schema_version":1,"tasks":[...]}；按 P0～P2 的等级全面列举有依据的风险点，不设数量上限。P0 对应 severity=blocker，P1 对应 major，P2 对应 minor；不得臆造等级，也不得为了凑数写无依据问题。',
+        '每条必须有非空字符串字段 id/severity/title/claim/evidence/accept；severity 只能用 blocker|major|minor，title 或 claim 中应能看出对应的 P0/P1/P2 风险等级。',
+        '意见应聚焦骨架中真实的契约缺口、风险或需要尚书落实并验证的事项；不要把“函数体故意很薄”本身当成严重缺陷，除非它破坏可编译性或关键接口。每条必须带证据、可执行且可验收；不得遗漏已发现的 P0/P1/P2 风险。',
       ].join('\n');
     }
     if (stage === 'menxia_query') {

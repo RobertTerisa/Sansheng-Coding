@@ -1,4 +1,4 @@
-# Sansheng-Coding for Codex（绿地版 0.5.0）
+# Sansheng-Coding for Codex（绿地版 0.5.1）
 
 `package.json` 的入口已改为 `codex/server.mjs`。旧 EAC/Cordis 文件仍留在源码树作迁移对照，但安装器和 Codex 运行时都不加载它们。
 
@@ -65,6 +65,8 @@ project_dir/
 ```
 
 `court_status(project_dir)` 从 journal 重新回放，不信任内存状态。
+
+门下审阅提示词要求从 P0～P2 全面列举有证据的风险点，不设数量上限；映射为 `P0→blocker`、`P1→major`、`P2→minor`。每条仍必须包含 claim、evidence 和可验收条件，不能无依据凑数。
 
 ## 当前边界
 

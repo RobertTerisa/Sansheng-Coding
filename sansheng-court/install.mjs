@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const SOURCE = dirname(fileURLToPath(import.meta.url));
 const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex');
 const DEST = join(CODEX_HOME, 'sansheng-court-codex');
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const FILES = [
   'codex/server.mjs', 'codex/controller.mjs', 'codex/workers.mjs',
   'src/machine.ts', 'src/journal.ts', 'src/workspace.ts', 'src/verify.ts',

@@ -170,7 +170,7 @@ async function handle(message) {
       result: {
         protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'sansheng-court-codex', version: '0.5.0' },
+        serverInfo: { name: 'sansheng-court-codex', version: '0.5.1' },
         instructions: 'Follow next_action after every intermediate phase. Review tools return immediately after the human decision; worker tools must be separate calls. Always show draft_message before Zhongshu review and acceptance_message before Shangshu review. Only phase=delivered is final.',
       },
     });

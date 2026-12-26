@@ -2,7 +2,7 @@
 
 Sansheng-Coding 是一个面向 Codex 的人类在环代码交付插件。它把一次代码交付拆成三省职责：**中书省**提设计决策并搭出可执行骨架，**门下省**同时审决策和代码并列出问题，**人**逐条决定哪些意见要处理，**尚书省**再补全实现和验证证据。只有人最终验收通过后，宿主才把文件交付到项目目录。
 
-当前发布的是 **Codex 绿地版 0.5.0**：已能从空目录创建一个项目并完成真实交付。修改已有仓库和与 Git 历史持续对照属于后续两步，尚未实现。
+当前发布的是 **Codex 绿地版 0.5.1**：已能从空目录创建一个项目并完成真实交付。修改已有仓库和与 Git 历史持续对照属于后续两步，尚未实现。
 
 > 设计原则：模型可以起草、审阅和实现，但不能替人推进门禁、批准验收或决定哪些风险由人承担。
 
@@ -165,7 +165,7 @@ python -B -m unittest discover -s "$repo\greenfield-delivery\linestats\tests" -v
 ## 文档与源码索引
 
 - [develop_log.md](develop_log.md)：现行权威规格、当前待办、关键决策、真实实施记录与历史归档索引。
-- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.5.0 运行细节和文件布局。
+- [sansheng-court/README.codex.md](sansheng-court/README.codex.md)：Codex 0.5.1 运行细节和文件布局。
 - [sansheng-court/codex/server.mjs](sansheng-court/codex/server.mjs)：MCP 工具入口。
 - [sansheng-court/codex/controller.mjs](sansheng-court/codex/controller.mjs)：绿地三省控制器。
 - [sansheng-court/install.mjs](sansheng-court/install.mjs)：安装、挂载与自检程序。
