@@ -13,7 +13,6 @@ import {
 import { verifyStage } from '../src/verify.ts';
 import { runCodexWorker } from './workers.mjs';
 
-const SHANGSHU_APPROVE = '验收通过，交付到项目目录';
 const TASK_APPROVE = '照改，交给尚书省';
 const TASK_REPUDIATE = '驳回，这条不成立';
 const TASK_ACCEPT_RISK = '接受风险，这次不改';
@@ -47,7 +46,7 @@ function appendFileLine(path, value) {
  * booleans because this Codex client renders primitive elicitation fields.
  * Reject wins whenever it is selected, including the both-selected case.
  */
-export function classifyZhongshuReview(content = {}) {
+export function classifyGateReview(content = {}) {
   const truthy = (value) => value === true || value === 'true';
   const agree = truthy(content.agree);
   const reject = truthy(content.reject);
@@ -59,6 +58,9 @@ export function classifyZhongshuReview(content = {}) {
   }
   return { kind: 'approve', bothSelected: false, reason: '' };
 }
+
+// Backward-compatible name used by the first Zhongshu review tests.
+export const classifyZhongshuReview = classifyGateReview;
 
 export class GreenfieldCourt {
   constructor({ projectDir, spec, model, timeoutMs, elicit, progress }) {
@@ -72,6 +74,7 @@ export class GreenfieldCourt {
     this.runId = null;
     this.state = initialState();
     this.journal = [];
+    this.lastWorkerMessage = {};
   }
 
   log(message, data) {
@@ -139,7 +142,11 @@ export class GreenfieldCourt {
     const logBase = join(this.courtDir, 'logs', `worker-${stage}-${this.journal.length}`);
     const prompt = this.promptFor(stage, feedback);
     this.log(`${stage} worker 启动`, { workdir, log: logBase });
-    const result = await runCodexWorker({ stage, cwd: workdir, prompt, logBase, model: this.model, timeoutMs: this.timeoutMs });
+    const result = await runCodexWorker({
+      stage, cwd: workdir, prompt, logBase, model: this.model, timeoutMs: this.timeoutMs,
+      onProgress: (message) => this.progress(`${stage} worker`, { detail: message }),
+    });
+    this.lastWorkerMessage[stage] = result.lastMessage;
     this.log(`${stage} worker 完成`, { lastMessage: result.lastMessage.slice(0, 500) });
     return { workdir, result };
   }
@@ -421,39 +428,124 @@ export class GreenfieldCourt {
     if (this.state.stage !== 'menxia_per_task') throw new Error(`逐条审结束在意外阶段 ${this.state.stage}`);
     this.apply({ kind: 'submit' }, { actor: 'human', op: 'stage', cause: '所有意见已由人裁决，交尚书省' });
 
-    // 尚书省：把骨架实现成真正可运行、可验收的项目。
-    let feedback = '';
-    for (;;) {
-      const r = await this.runStage('shangshu_impl', feedback);
-      if (!r.ok) {
-        if (this.state.stage === 'shangshu_impl') continue;
-        throw new Error(`尚书省失败并停机：${r.reason}`);
-      }
-      const evidence = readArtifact(this.courtDir, 'evidence/shangshu_impl-compile.txt') ?? '';
-      const implFiles = this.listCourtFiles('05-impl');
-      const gate = await this.askDecision({
-        title: `尚书省交付验收卡 @ ${sha7(this.state.artifact.sha)}`,
-        detail: `最终实现文件：${implFiles.join(', ')}\n\n验证证据（节选）：\n${evidence.slice(-1600)}`,
-        approveLabel: SHANGSHU_APPROVE,
-      });
-      if (gate.action === 'cancel') {
-        this.apply({ kind: 'gate_cancelled', gate: 'shangshu' }, { actor: 'human', op: 'gate', cause: '验收卡取消，交付不落地' });
-        continue;
-      }
-      if (gate.decision === SHANGSHU_APPROVE) {
-        this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha, ...(gate.reason ? { note: gate.reason } : {}) }, { actor: 'human', op: 'approve', cause: '原生表单验收通过，授权宿主落盘', sha: this.state.artifact.sha });
-        break;
-      }
-      if (!gate.reason) continue;
-      this.apply({ kind: 'reject', gate: 'shangshu', sha: this.state.artifact.sha, prompt: gate.reason }, { actor: 'human', op: 'reject', cause: gate.reason, sha: this.state.artifact.sha });
-      feedback = gate.reason;
-      if (this.state.stage !== 'shangshu_impl') throw new Error('尚书省迭代超限');
-    }
+    // 尚书省：实现完成后先返回候选报告给总 agent，不直接把证据塞进询问卡。
+    return await this.runShangshuToAcceptance();
+  }
 
+  async runShangshuToAcceptance(feedback = '') {
+    for (;;) {
+      const result = await this.runStage('shangshu_impl', feedback);
+      if (result.ok) break;
+      if (this.state.stage !== 'shangshu_impl') {
+        return { ok: false, is_final: false, phase: 'shangshu_failed', stage: this.state.stage, reason: result.reason, project_dir: this.projectDir };
+      }
+    }
+    if (this.state.stage !== 'shangshu_gate' || !this.state.artifact) {
+      throw new Error(`尚书实现完成后应停在 shangshu_gate，实际 ${this.state.stage}`);
+    }
+    return this.acceptanceForConversation();
+  }
+
+  acceptanceForConversation(revision = false, rejectedReason = '') {
+    const artifactSha = this.state.artifact?.sha ?? '';
+    const implFiles = this.listCourtFiles('05-impl');
+    const evidence = readArtifact(this.courtDir, 'evidence/shangshu_impl-compile.txt') ?? '';
+    const workerSummary = this.lastWorkerMessage.shangshu_impl || '尚书已完成实现并产出编译/测试证据。';
+    const title = revision ? '尚书省交付候选（按验收意见修订）' : '尚书省交付候选';
+    const acceptanceMessage = [
+      `## ${title} @ ${sha7(artifactSha)}`,
+      '',
+      '### 实现与验证摘要',
+      workerSummary.trim(),
+      '',
+      '### 最终交付文件',
+      ...implFiles.map((file) => `- \`${file.replace(/^05-impl\//u, '')}\``),
+      '',
+      '### 完整验证证据',
+      '```text',
+      evidence.trim(),
+      '```',
+      '',
+      '请总 agent 审阅并在对话中向用户展示此候选报告；随后调用 `court_review_shangshu` 打开短验收卡。',
+    ].join('\n');
+    return {
+      ok: true,
+      is_final: false,
+      phase: revision ? 'shangshu_revised_acceptance_ready' : 'shangshu_acceptance_ready',
+      run_id: this.runId,
+      project_dir: this.projectDir,
+      stage: this.state.stage,
+      acceptance: {
+        artifact_sha: artifactSha,
+        short_sha: sha7(artifactSha),
+        implementation_files: implFiles.map((file) => file.replace(/^05-impl\//u, '')),
+        evidence,
+        acceptance_message: acceptanceMessage,
+      },
+      acceptance_message: acceptanceMessage,
+      ...(revision ? { rejected_reason: rejectedReason } : {}),
+      next_action: {
+        tool: 'court_review_shangshu',
+        arguments: { project_dir: this.projectDir },
+        instruction: '先把 acceptance_message 完整发送到当前对话区，再调用 court_review_shangshu。不要自己替用户验收，也不要提前声称已交付。',
+      },
+    };
+  }
+
+  async reviewShangshu() {
+    this.loadExisting();
+    if (this.state.stage !== 'shangshu_gate' || !this.state.artifact) {
+      throw new Error(`当前状态为 ${this.state.stage}，只有 shangshu_gate 可以打开尚书验收卡`);
+    }
+    let correction = '';
+    for (;;) {
+      const answer = await this.elicit({
+        message: [
+          `尚书省交付验收卡 @ ${sha7(this.state.artifact.sha)}`,
+          '',
+          '实现摘要、最终文件和完整验证证据已由总 agent 展示在对话区。',
+          '请分别选择“同意”和“拒绝”。此项为多选：同时选择时自动按拒绝处理；拒绝必须填写修改理由。',
+          correction,
+        ].join('\n').trim(),
+        requestedSchema: {
+          type: 'object',
+          properties: {
+            agree: { type: 'boolean', title: '同意', description: '验收通过并授权交付。若同时选择拒绝，以拒绝为准。' },
+            reason: { type: 'string', title: '拒绝理由 / 修改指令', description: '选择拒绝时必须填写；仅同意时可留空。' },
+            reject: { type: 'boolean', title: '拒绝', description: '退回尚书修改；同时选择同意和拒绝也按拒绝处理。' },
+          },
+        },
+      });
+      if (answer?.action !== 'accept') {
+        this.apply({ kind: 'gate_cancelled', gate: 'shangshu' }, { actor: 'human', op: 'gate', cause: '验收卡取消，交付不落地' });
+        return { ok: false, is_final: false, phase: 'shangshu_review_cancelled', stage: this.state.stage, next_action: '候选实现仍待验收。可再次调用 court_review_shangshu 重开同一版本的短卡。' };
+      }
+      const choice = classifyGateReview(answer.content);
+      if (choice.kind === 'invalid') { correction = `上次未提交：${choice.error}`; continue; }
+      if (choice.kind === 'reject') {
+        this.apply({ kind: 'reject', gate: 'shangshu', sha: this.state.artifact.sha, prompt: choice.reason }, {
+          actor: 'human', op: 'reject', cause: choice.bothSelected ? `同意与拒绝同时选择，自动拒绝｜${choice.reason}` : choice.reason, sha: this.state.artifact.sha,
+        });
+        if (this.state.stage !== 'shangshu_impl') throw new Error(`尚书验收否决后状态异常：${this.state.stage}`);
+        const revised = await this.runShangshuToAcceptance(choice.reason);
+        if (!revised.ok) return revised;
+        // runShangshuToAcceptance rebuilt the report for the new artifact.
+        return this.acceptanceForConversation(true, choice.reason);
+      }
+      this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
+        actor: 'human', op: 'approve', cause: '原生多选验收表单通过，授权宿主落盘', sha: this.state.artifact.sha,
+      });
+      return this.finalDeliveryResult();
+    }
+  }
+
+  finalDeliveryResult() {
     if (this.state.stage !== 'idle') throw new Error(`验收后状态应为 idle，实际 ${this.state.stage}`);
     const delivered = this.deliverGreenfield();
     return {
       ok: true,
+      is_final: true,
+      phase: 'delivered',
       run_id: this.runId,
       project_dir: this.projectDir,
       stage: this.state.stage,

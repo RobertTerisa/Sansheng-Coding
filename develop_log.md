@@ -2,7 +2,7 @@
 
 > 整理日期：2026-12-26  
 > 整理来源：迁移前的 `README.md`、`readme_body.md`、`agent_development.md`、`sansheng-court/README.codex.md`、当前源码与实跑回执  
-> 当前版本：Codex 绿地版 `0.3.0`  
+> 当前版本：Codex 绿地版 `0.4.0`  
 > 当前分支状态：`dev/author`，已提交基线为 `488c37f`；Codex 迁移、安装器和绿地交付实跑仍是工作区改动，尚未提交  
 > 排序规则：现行规格与当前待办不按日期排序；关键决策、实施记录、历史归档索引按新→旧排列  
 > 状态口径：区分「当前实现」「保留设计」「待实施」；旧 EAC 文档中的承诺不会自动算作 Codex 版已实现能力  
@@ -26,8 +26,8 @@
 | 最终交付 | 只有尚书验收卡由人提交批准后，宿主才把 `05-impl/` 内容复制到绿地项目根目录 | 已实施并实跑 |
 | 最终编译证据 | 尚书交 `evidence/shangshu_impl-compile.txt`，必须包含来自成功命令的独立 `EXIT_CODE=0` | 现行 |
 | Codex 入口 | `sansheng-court/package.json` 的 `main` 为 `codex/server.mjs`；旧 `src/index.ts` 仅为 EAC 历史实现 | 已实施 |
-| MCP 工具 | `court_draft_greenfield(project_dir, spec, model?)`、`court_review_zhongshu(project_dir, model?)`、`court_status(project_dir)` | 0.3.0 已实施并烟测 |
-| 安装方式 | `node sansheng-court/install.mjs`；自动查找 Codex CLI，复制到 `$CODEX_HOME/sansheng-court-codex`，直接写 Codex 配置挂载并把 CLI 绝对路径传给 worker | 0.3.0 已实施并验证 |
+| MCP 工具 | `court_draft_greenfield`、`court_review_zhongshu`、`court_review_shangshu`、`court_status` | 0.4.0 已实施并安装自检 |
+| 安装方式 | `node sansheng-court/install.mjs`；自动查找 Codex CLI，复制到 `$CODEX_HOME/sansheng-court-codex`，直接写 Codex 配置挂载并把 CLI 绝对路径传给 worker | 0.4.0 已实施并验证 |
 | 工具超时 | 安装器为 `mcp_servers.sansheng_court` 写 `tool_timeout_sec = 1800` | 已实施 |
 | 绿地守卫 | 目标目录必须不存在或为空（忽略 `.sansheng`）；已有 Court 记录或普通文件时拒绝覆盖 | 已实施 |
 | 状态权威 | 沿用 `machine.ts` 纯函数状态机；状态变化由宿主控制器校验并写 WAL | 现行 |
@@ -104,6 +104,7 @@ idle
 - 超时或取消不等于同意；失败不能降级成自动批准。
 - MCP 表单必须挂在一次模型工具调用内。0.3.0 把中书拆成 `court_draft_greenfield` 与 `court_review_zhongshu` 两次工具调用：前者只生成并把完整草稿返回总 agent，由总 agent 先发到对话区；后者才打开不夹带草稿正文的短批红卡。
 - 中书短卡以两个独立布尔字段表示多选：`同意=True`、`拒绝=True`。同时为 True 时拒绝优先；拒绝理由为空或两个都未选时服务端不推进并在卡内重问。当前 TUI 显示 True/False，而不是图形复选框。
+- 尚书施工结束后同样先返回 `acceptance_message`（实现摘要、文件清单、完整证据）给总 agent；总 agent 先发到对话区，再调用 `court_review_shangshu` 打开结构相同但不夹带证据正文的短验收卡。拒绝必须带修改指令，尚书重做后重新展示候选报告；批准后才交付。
 - 新 server 首次调用还要经过 Codex 自身 MCP 工具授权；业务表单是在工具授权之后出现的第二层确认。
 
 ### 1.5 阶段输入、输出与隔离
@@ -228,6 +229,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 | D-026-08 | 2026-12-26 | Codex 0.2.1 / `install.mjs` | 安装器不再依赖 VSCode 终端的 `codex` PATH 或既有注册：自动发现 Codex CLI，直接写配置、备份旧配置、清理同名旧段、向 worker 传绝对路径并回读验证 | 已实施并验证 | 细化 D-026-05；模拟全新 CODEX_HOME + 极简 PATH 通过 |
 | D-026-09 | 2026-12-26 | Codex 0.2.2 / `install.mjs` | 普通终端无法枚举/执行 WindowsApps 版本化路径时，补充旧配置 `CODEX_BIN`、Appx 注册位置、运行中 Codex 进程反查；失败时逐候选报告原因 | 已实施并验证 | 修正 0.2.1 在标准用户 VS Code 终端仍可能查找失败的假设 |
 | D-026-10 | 2026-12-26 | Codex 0.3.0 | 中书草稿不塞进询问卡：`court_draft_greenfield` 把完整草稿返回总 agent，由总 agent 发到对话区；`court_review_zhongshu` 再开短多选卡。同意/拒绝独立布尔，同时选自动拒绝，拒绝必须带理由；门下与尚书流程不改 | 已实施并原生烟测 | 解决中书询问卡过长与批红选项不足；完整流程仍由后续验收补齐 |
+| D-026-11 | 2026-12-26 | Codex 0.4.0 | 尚书验收卡同样瘦身：尚书施工完成先返回完整 `acceptance_message`，总 agent 发到对话区后再开短多选验收卡；拒绝带修改指令并退回重做，批准才交付。门下逐条审与尚书 worker/证据规则不改 | 已实施并安装自检 | 解决尚书验收卡被文件清单和证据撑满；复用中书分类规则 |
 | D-026-06 | 2026-12-26 | Codex 0.2.0 | 外层 MCP 中嵌套 worker 无法申请 Windows 沙箱时，先以独立目录 + 登记产物 + 人工验收推进，并公开限制 | 现行临时方案 | T-006 继续解决 |
 | D-026-05 | 2026-12-26 | `install.mjs` | 安装器是唯一挂载入口；复制生产文件到 `$CODEX_HOME`，注册安装副本、设置长超时并自检 | 已实施，挂载细节由 D-026-08 细化 | 取代 POC 源码直接注册 |
 | D-026-04 | 2026-12-26 | MCP elicitation | Codex 门禁改用原生 MCP form；只有人的表单内容能推进，模型只能发起工具调用 | 已实施 | 替代 EAC `ctx.userQuestions.ask` + 话筒 agent，保留人工信任边界 |
@@ -254,7 +256,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 
 | 提交 | 分支 | 内容 | 状态 |
 |---|---|---|---|
-| 未提交工作区 | `dev/author` | Codex 0.3.0、总 agent 草稿展示、短批红卡、安装器、实跑交付与文档 | 当前 |
+| 未提交工作区 | `dev/author` | Codex 0.4.0、总 agent 草稿/候选展示、短批红/验收卡、安装器、实跑交付与文档 | 当前 |
 | `488c37f` | `dev/author` / `origin/dev/author` | EAC v1.0 发布基线 | 已提交 |
 | `88647b7` | `main` / `origin/main` | 第一次提交 | 已提交 |
 
@@ -315,7 +317,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 - 最终安装目录：`C:\Users\HAIMI\.codex\sansheng-court-codex`。
 - 注册名：`sansheng_court`；命令为系统 Node 启动安装目录 `codex/server.mjs`。
 - `codex mcp get sansheng_court` 核对：`tool_timeout_sec: 1800`。
-- 0.2.x 安装器自检工具名为 `court_build_greenfield`、`court_status`；0.3.0 已改为 `court_draft_greenfield`、`court_review_zhongshu`、`court_status`。
+- 0.2.x 安装器自检工具名为 `court_build_greenfield`、`court_status`；0.3.0 改为 `court_draft_greenfield`、`court_review_zhongshu`、`court_status`；0.4.0 再增加 `court_review_shangshu`。
 - 实跑先由安装器挂载的初始 0.2.0 副本完成；随后修正日志归类并重跑安装器。最终安装副本与源码 manifest 一致并通过握手自检。
 
 ### 4.6 文档整理记录（2026-12-26）
@@ -350,6 +352,14 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 - 原生 TUI 烟测 `greenfield-delivery/zhongshu-flow-smoke`：中书产出 `02-arch.md` 与 7 个骨架路径；总 agent 在工具返回后把 `draft_message` 完整写入对话区才调用批红工具；界面只显示短卡和字段，没有长草稿。双选且无理由被服务端退回、同一版本重新询问，状态未推进；Esc 取消返回 `zhongshu_review_cancelled` 且保持 `zhongshu_gate`。
 - 该烟测刻意停在待批状态，没有跑门下/尚书，也未产生最终绿地交付；完整下游沿用 0.2.0 真实交付已验证代码。
 
+### 4.10 尚书候选报告与短验收卡（2026-12-26，0.4.0）
+
+- 问题反馈：尚书验收卡把最终文件清单和验证证据节选直接塞入 form message，证据较多时再次顶满 TUI。
+- `finishAfterZhongshuApproval` 的门下逐条审完全保持；尚书 worker、批准清单、证据门不变。变化只在 `shangshu_gate` 前后：施工完成后不再调用长 `askDecision` 卡，而是返回 `phase=shangshu_acceptance_ready` 与 `acceptance_message`。
+- `acceptance_message` 是正常对话区 Markdown：包含尚书 worker 的实现/验证摘要、最终文件清单和完整 `shangshu_impl-compile.txt`，不再截成 1600 字，也不放进 MCP form message。工具结果 `next_action` 要求总 agent 发完报告再调用 `court_review_shangshu`。
+- `court_review_shangshu` 短卡只显示标题、短 SHA、操作提示和 `同意/拒绝理由/拒绝` 字段，复用 `classifyGateReview`。批准才调用原 `deliverGreenfield`；拒绝带理由会走原尚书 `reject → shangshu_impl` 迭代，完成后返回修订候选报告供总 agent 再展示。取消保持 `shangshu_gate`，不交付。
+- 安装器注册与自检已升级 0.4.0，工具清单四个；中书 7 条布尔审批组合单测同时覆盖尚书，因为两者使用同一分类器。未重跑一次完整 13 分钟绿地模型链，尚书施工与交付核心沿用首次真实运行验证。
+
 ---
 
 ## 5. 历史归档
@@ -359,7 +369,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 | 文件 | 内容 | 当前用途 |
 |---|---|---|
 | `develop_log.md` | 本整理稿：现行规格、待办、决策、实施记录 | 当前开发事实入口 |
-| `sansheng-court/README.codex.md` | Codex 0.3.0 安装、职责、产物、批红字段与边界 | 运行说明 |
+| `sansheng-court/README.codex.md` | Codex 0.4.0 安装、职责、产物、批红/验收字段与边界 | 运行说明 |
 | `greenfield-delivery/linestats/.sansheng/` | 首次真实绿地交付的完整 Court 证据 | 验收样例 |
 | `codex-poc/REPORT.md` | 早期 MCP elicitation 与推理可见性 POC | 技术验证史料，不是当前安装入口 |
 | `docs/archive/README-eac-v0.1.md` | 迁移前 README 原文 59 KB | 旧 EAC 架构与规则存档 |

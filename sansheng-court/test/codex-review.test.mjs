@@ -22,4 +22,4 @@ for (const [name, input, expected] of cases) {
   }
 }
 
-console.log(`Codex Zhongshu review semantics: ${cases.length}/${cases.length} passed`);
+console.log(`Codex gate review semantics (Zhongshu + Shangshu): ${cases.length}/${cases.length} passed`);
