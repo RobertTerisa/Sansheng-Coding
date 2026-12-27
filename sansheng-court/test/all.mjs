@@ -14,7 +14,7 @@ const suites = [
   ['journal.ts', 'journal.test.mjs', 8],
   ['workspace.ts', 'workspace.test.mjs', 10],
   ['verify.ts', 'verify.test.mjs', 19],
-  ['flow-skeleton.mjs', 'flow-skeleton.test.mjs', 11],
+  ['flow-skeleton.mjs', 'flow-skeleton.test.mjs', 12],
   ['workflow-integration.mjs', 'workflow-integration.test.mjs', 3],
 ];
 

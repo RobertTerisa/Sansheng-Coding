@@ -86,3 +86,7 @@
 2026-12-22T04:55:45.761Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
 2026-12-22T04:55:45.762Z 命令 /court 已注册（court.commands() 生效）
 2026-12-22T04:55:45.762Z apply 完成（命令与生命周期都已挂上）
+2026-12-27T05:34:01.244Z apply 第一行：inject 已满足，config 已校验
+2026-12-27T05:34:01.256Z apply 进入：courtDir=D:\Sansheng-Coding\court-run\court commands=object
+2026-12-27T05:34:01.256Z 命令 /court 已注册（court.commands() 生效）
+2026-12-27T05:34:01.257Z apply 完成（命令与生命周期都已挂上）

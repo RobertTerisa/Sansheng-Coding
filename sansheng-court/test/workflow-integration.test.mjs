@@ -152,13 +152,21 @@ await test('已有项目完整流程：快照→三省→确定落盘不提交�
   assert.equal(git(project, ['show', 'HEAD:user-staged.txt']), 'base', '用户暂存没有进入交付 commit');
   assert.match(git(project, ['status', '--short']), /^M  user-staged\.txt$/mu);
   assert.equal(delivered.archive_dir, join(project, '.sansheng', delivered.commit.slice(0, 7)));
+  const archiveSnapshot = join(delivered.archive_dir, 'snapshot');
   const manifest = JSON.parse(readFileSync(join(delivered.archive_dir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.schema_version, 2);
   assert.equal(manifest.commit, delivered.commit);
   assert.deepEqual(manifest.changes.map((change) => [change.path, change.kind]), [
     ['README.md', 'delete'], ['src/added.js', 'add'], ['src/app.txt', 'modify'],
   ]);
-  assert.equal(readFileSync(join(delivered.archive_dir, 'after', 'src', 'app.txt'), 'utf8'), 'version 1\n');
-  assert.equal(readFileSync(join(delivered.archive_dir, 'before', 'src', 'app.txt'), 'utf8'), 'version 0\n');
+  assert.equal(readFileSync(join(archiveSnapshot, 'src', 'app.txt'), 'utf8'), 'version 1\n');
+  assert.equal(readFileSync(join(archiveSnapshot, 'src', 'added.js'), 'utf8'), 'export const added = true;\n');
+  assert.equal(existsSync(join(archiveSnapshot, 'README.md')), false, '本次删除的文件不出现在提交后的完整快照');
+  assert.equal(readFileSync(join(archiveSnapshot, 'secret.env'), 'utf8'), 'TOKEN=hidden\n', '未列入交付的原有文件也完整保存');
+  assert.equal(readFileSync(join(archiveSnapshot, 'user-staged.txt'), 'utf8'), 'user staged edit\n', '尚未提交的用户改动按当时工作区保存');
+  assert.equal(git(archiveSnapshot, ['rev-parse', 'HEAD']), delivered.commit);
+  assert.equal(manifest.snapshot.files.some((file) => file.path === 'secret.env'), true);
+  assert.equal(manifest.snapshot.files.some((file) => file.path.startsWith(`.sansheng/${delivered.commit.slice(0, 7)}/`)), false);
   assert.equal(JSON.parse(readFileSync(join(project, '.sansheng', 'delivery.json'), 'utf8')).phase, 'delivered');
 
   // Every MCP call reconstructs the controller. A repeated final call is an idempotent status read.
@@ -224,7 +232,15 @@ await test('绿地完整流程：默认项目根、确定落盘不建仓不提�
     assert.equal(git(project, ['rev-parse', 'HEAD']), delivered.commit);
     assert.deepEqual(git(project, ['ls-tree', '-r', '--name-only', 'HEAD']).split(/\r?\n/u).sort(), ['README.md', 'app.py', 'tests/test_app.py']);
     assert.equal(delivered.archive_dir, join(project, '.sansheng', delivered.commit.slice(0, 7)));
-    assert.equal(JSON.parse(readFileSync(join(delivered.archive_dir, 'manifest.json'), 'utf8')).parent, null);
+    const archiveSnapshot = join(delivered.archive_dir, 'snapshot');
+    const manifest = JSON.parse(readFileSync(join(delivered.archive_dir, 'manifest.json'), 'utf8'));
+    assert.equal(manifest.parent, null);
+    assert.equal(readFileSync(join(archiveSnapshot, 'app.py'), 'utf8'), 'def main():\n    return "ok"\n');
+    assert.equal(readFileSync(join(archiveSnapshot, 'tests', 'test_app.py'), 'utf8'), 'from app import main\nassert main() == "ok"\n');
+    assert.equal(readFileSync(join(archiveSnapshot, 'README.md'), 'utf8'), '# tiny app\n');
+    assert.equal(existsSync(join(archiveSnapshot, '__pycache__')), false);
+    assert.equal(git(archiveSnapshot, ['rev-parse', 'HEAD']), delivered.commit);
+    assert.equal(manifest.snapshot.files.some((file) => file.path.startsWith(`.sansheng/${delivered.commit.slice(0, 7)}/`)), false);
   } finally {
     if (oldAuthor === undefined) delete process.env.GIT_AUTHOR_NAME; else process.env.GIT_AUTHOR_NAME = oldAuthor;
     if (oldEmail === undefined) delete process.env.GIT_AUTHOR_EMAIL; else process.env.GIT_AUTHOR_EMAIL = oldEmail;
@@ -294,8 +310,8 @@ await test('最终验收拒绝后不提交；返工从上一候选继续，再�
   assert.equal(git(project, ['show', 'HEAD:src/app.txt']), 'v2');
   const manifest = JSON.parse(readFileSync(join(delivered.archive_dir, 'manifest.json'), 'utf8'));
   assert.deepEqual(manifest.changes.map((change) => [change.path, change.kind]), [['src/app.txt', 'modify']]);
-  assert.equal(readFileSync(join(delivered.archive_dir, 'before', 'src', 'app.txt'), 'utf8'), 'v0\n');
-  assert.equal(readFileSync(join(delivered.archive_dir, 'after', 'src', 'app.txt'), 'utf8'), 'v2\n');
+  assert.equal(readFileSync(join(delivered.archive_dir, 'snapshot', 'src', 'app.txt'), 'utf8'), 'v2\n');
+  assert.equal(manifest.snapshot.files.find((file) => file.path === 'src/app.txt')?.sha256, manifest.changes[0].afterSha);
 });
 
 for (const root of roots) {

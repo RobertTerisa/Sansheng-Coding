@@ -33,6 +33,14 @@ function feedbackLine(feedback) {
   return feedback ? `上一轮被人否决，必须针对以下理由重做：\n${feedback}` : '';
 }
 
+const MENXIA_TODO_RULES = [
+  '04-todo.json 的根结构必须是 {"schema_version":1,"tasks":[...]}，tasks 必须是非空数组。',
+  '每个 task 必须包含非空字符串字段 id、severity、title、claim、evidence、accept。',
+  '【severity 硬约束】severity 只能填写 blocker、major 或 minor，绝不允许填写 P0、P1、P2、critical、high 等任何其他字符串。风险等级必须按以下规则转换后再写入：P0 → blocker；P1 → major；P2 → minor。P0/P1/P2 只能出现在 id 前缀或 title/claim 的风险等级说明中，不得作为 severity 的值。',
+  '正确示例：{"id":"P0-01","severity":"blocker","title":"P0：关键缺陷说明","claim":"...","evidence":"repo/...","accept":"..."}；严禁写出 {"id":"P0-01","severity":"P0"}。',
+  '写入 04-todo.json 后，结束前必须逐条检查所有 task.severity 都严格等于 blocker、major、minor 三者之一；发现 P0/P1/P2 或其他非法值必须立即修正后再答复。',
+];
+
 function greenfield(stage, feedback, querying) {
   if (stage === 'zhongshu_draft') {
     return [
@@ -52,8 +60,9 @@ function greenfield(stage, feedback, querying) {
       '角色：门下省。你审阅决策和骨架，不修改或补全代码。',
       '读取 01-spec.md、02-arch.md、05-impl/；需要时运行轻量检查取得证据。',
       '实际写出 03-redteam.md 和 04-todo.json。',
-      '04-todo.json 必须是 {"schema_version":1,"tasks":[...]}；按 P0～P2 的等级全面列举有依据的风险点，不设数量上限。P0 对应 severity=blocker，P1 对应 major，P2 对应 minor；不得臆造等级，也不得为了凑数写无依据问题。',
-      '每条必须有非空字符串字段 id/severity/title/claim/evidence/accept；severity 只能用 blocker|major|minor，title 或 claim 中应能看出对应的 P0/P1/P2 风险等级。',
+      '按 P0～P2 的等级全面列举有依据的风险点，不设数量上限；不得臆造等级，也不得为了凑数写无依据问题。',
+      ...MENXIA_TODO_RULES,
+      'title 或 claim 中应能看出对应的 P0/P1/P2 风险等级；evidence 必须指向可核对依据，accept 必须可执行、可验收。',
       '意见应聚焦骨架中真实的契约缺口、风险或需要尚书落实并验证的事项；不要把“函数体故意很薄”本身当成严重缺陷，除非它破坏可编译性或关键接口。每条必须带证据、可执行且可验收；不得遗漏已发现的 P0/P1/P2 风险。',
     ].join('\n');
   }
@@ -63,6 +72,7 @@ function greenfield(stage, feedback, querying) {
       `角色：门下省重评。只重评 ${querying.task_id}，人的质询理由：${querying.reason || '要求重答'}。`,
       '读取 01-spec.md、02-arch.md、04-todo.json；可读工作目录内已有材料，运行轻量检查取证据。',
       '实际更新 03-redteam.md 和 04-todo.json；保持整份 todo schema 合法和非空，重写该 task 的证据与可验收命令。不得改代码。',
+      ...MENXIA_TODO_RULES,
     ].join('\n');
   }
   if (stage === 'shangshu_impl') {
@@ -97,8 +107,9 @@ function existing(stage, feedback, querying) {
       ...EXISTING_COMMON,
       '角色：门下省。你对着项目基线和改动方案做独立审查，不修改或补全代码。',
       '读取 01-spec.md、02-arch.md、05-impl/、PROJECT-SNAPSHOT.json 和 repo/ 中相关代码。核对方案是否遗漏现有调用方、兼容约束、数据迁移、错误行为或测试缺口。',
-      '实际写出 03-redteam.md 和 04-todo.json。04-todo.json 必须是 {"schema_version":1,"tasks":[...]}；按 P0～P2 全面列举有证据的风险，不设数量上限。P0/P1/P2 分别映射 blocker/major/minor。',
-      '每条必须有非空字符串字段 id/severity/title/claim/evidence/accept；evidence 应指向 repo/ 中的真实文件、符号或缺少的快照依据，accept 必须可执行、可验收。不得把“这只是骨架”本身当成缺陷。',
+      '实际写出 03-redteam.md 和 04-todo.json；按 P0～P2 全面列举有证据的风险，不设数量上限。',
+      ...MENXIA_TODO_RULES,
+      'title 或 claim 中应能看出对应的 P0/P1/P2 风险等级；evidence 应指向 repo/ 中的真实文件、符号或缺少的快照依据，accept 必须可执行、可验收。不得把“这只是骨架”本身当成缺陷。',
     ].join('\n');
   }
   if (stage === 'menxia_query') {
@@ -107,6 +118,7 @@ function existing(stage, feedback, querying) {
       `角色：门下省重评。只重评 ${querying.task_id}，人的质询理由：${querying.reason || '要求重答'}。`,
       '读取 01-spec.md、02-arch.md、04-todo.json、PROJECT-SNAPSHOT.json 和 repo/ 中的相关代码，运行必要的轻量检查。',
       '实际更新 03-redteam.md 和 04-todo.json；保持 todo schema 合法且非空，重写该 task 的证据与验收命令。不得改代码。',
+      ...MENXIA_TODO_RULES,
     ].join('\n');
   }
   if (stage === 'shangshu_impl') {

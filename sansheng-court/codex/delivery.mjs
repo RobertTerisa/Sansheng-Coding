@@ -9,9 +9,9 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+  cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const DELIVERY_PHASE = Object.freeze({
   awaitingLanding: 'awaiting_landing',
@@ -245,14 +245,94 @@ function readGitFile(projectDir, revision, rel) {
   if (!row) return null;
   const tab = row.indexOf('\t');
   const [mode, type, oid] = row.slice(0, tab).split(' ');
-  if (type !== 'blob' || mode === '120000') throw new DeliveryError('UNSUPPORTED_GIT_ENTRY', `留档暂不支持子模块或符号链接：${rel}`);
-  const blob = runGit(projectDir, ['cat-file', 'blob', oid], { encoding: 'buffer' });
-  return blob.stdout;
+  if (type !== 'blob' || mode === '120000') throw new DeliveryError('UNSUPPORTED_GIT_ENTRY', `留档清单暂不支持子模块或符号链接：${rel}`);
+  return runGit(projectDir, ['cat-file', 'blob', oid], { encoding: 'buffer' }).stdout;
+}
+
+const ARCHIVE_DIR_NAME = /^[0-9a-f]{7,64}$/iu;
+const ARCHIVE_STAGING_PREFIX = '.archive-';
+
+function renameArchiveDir(source, target) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(source, target);
+      return;
+    } catch (error) {
+      // Windows can briefly deny renaming a directory while a scanner or a
+      // just-finished copy still holds a handle. Retry only transient codes.
+      if (!['EACCES', 'EBUSY', 'EPERM'].includes(error.code) || attempt >= 7) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
+    }
+  }
+}
+
+/** Exclude previous hash-named archives and the staging tree being written. */
+function archiveSnapshotFilter({ court, temp }) {
+  const staging = resolve(temp);
+  return (source) => {
+    const full = resolve(source);
+    if (full === staging) return false;
+    if (dirname(full) !== court) return true;
+    const name = basename(full);
+    if (name.startsWith(ARCHIVE_STAGING_PREFIX)) return false;
+    return !(ARCHIVE_DIR_NAME.test(name) && lstatSync(full).isDirectory());
+  };
+}
+
+/** Copy entry by entry because the staging directory necessarily lives inside the source tree. */
+function copyArchivedSnapshot(sourceDir, destDir, shouldKeep) {
+  mkdirSync(destDir, { recursive: true });
+  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
+    const source = join(sourceDir, entry.name);
+    if (shouldKeep(source)) {
+      const dest = join(destDir, entry.name);
+      if (entry.isSymbolicLink()) {
+        cpSync(source, dest, { recursive: true, dereference: false, verbatimSymlinks: true, preserveTimestamps: true });
+      } else if (entry.isDirectory()) {
+        copyArchivedSnapshot(source, dest, shouldKeep);
+      } else if (entry.isFile()) {
+        copyFileSync(source, dest);
+      } else {
+        throw new DeliveryError('UNSUPPORTED_ARCHIVE_ENTRY', `留档遇到不支持的目录项：${source}`);
+      }
+    }
+  }
+}
+
+/** Inventory the copied tree, so the manifest describes archived bytes rather than the live worktree. */
+function inspectArchivedSnapshot(snapshotDir) {
+  const files = [];
+  let totalBytes = 0;
+  let regularFiles = 0;
+  const walk = (dir, prefix = '') => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+      const full = join(dir, entry.name);
+      if (entry.isSymbolicLink()) {
+        files.push({ path: rel, type: 'symlink', target: readlinkSync(full) });
+      } else if (entry.isDirectory()) {
+        walk(full, rel);
+      } else if (entry.isFile()) {
+        const bytes = readFileSync(full);
+        files.push({ path: rel, sha256: sha256(bytes), bytes: bytes.length });
+        regularFiles += 1;
+        totalBytes += bytes.length;
+      } else {
+        throw new DeliveryError('UNSUPPORTED_ARCHIVE_ENTRY', `留档遇到不支持的目录项：${rel}`);
+      }
+    }
+  };
+  walk(snapshotDir);
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, regularFiles, totalBytes };
 }
 
 /**
- * Persist the exact commit diff under `.sansheng/<commit[0..7]>/`.
- * The name is a prefix of the full OID; the full OID stays canonical.
+ * Persist the complete worktree under `.sansheng/<commit[0..7]>/snapshot/`.
+ * Every entry in the project directory is copied as it exists when the archive
+ * runs, except hash-named archives directly below the court directory and the
+ * archive's own staging directory. The name is a prefix of the full OID; the
+ * full OID stays canonical.
  */
 export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent, branch, runId, artifactSha }) {
   const root = resolve(projectDir);
@@ -269,8 +349,9 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
   const actualBranch = currentBranch(root);
   if (actualBranch !== branch) throw new DeliveryError('BRANCH_CHANGED', `交付分支已从 ${branch} 变为 ${actualBranch}`);
   // A failed archive may be retried after the user commits more work. The
-  // delivery commit only has to remain reachable from the same branch; all
-  // archived bytes are read from the commit objects themselves.
+  // delivery commit only has to remain reachable from the same branch; the
+  // manifest diff is read from commit objects, while the snapshot captures
+  // the worktree as it exists when archiving succeeds.
   if (runGit(root, ['merge-base', '--is-ancestor', commit, 'HEAD'], { allowFailure: true }).status !== 0) {
     throw new DeliveryError('COMMIT_NOT_ON_BRANCH', '待留档 commit 已不在当前分支历史中');
   }
@@ -279,7 +360,7 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
   if (existsSync(target)) {
     let previous;
     try { previous = JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8')); } catch { previous = null; }
-    if (previous?.commit === commit) return { archiveDir: target, short, commit, reused: true };
+    if (previous?.commit === commit) return { archiveDir: target, snapshotDir: join(target, 'snapshot'), short, commit, reused: true };
     throw new DeliveryError('ARCHIVE_COLLISION', `留档目录 ${short} 已存在且属于另一个 commit`, { existing: previous?.commit ?? null, commit });
   }
 
@@ -288,36 +369,27 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
     .split('\0').filter(Boolean).map((p) => p.replaceAll('\\', '/')).sort();
   if (paths.length === 0) throw new DeliveryError('EMPTY_ARCHIVE', 'commit 没有任何改动，不能建立空的交付留档');
   mkdirSync(court, { recursive: true });
-  const temp = join(court, `.archive-${randomUUID()}`);
+  const temp = join(court, `${ARCHIVE_STAGING_PREFIX}${randomUUID()}`);
   const changes = [];
   try {
-    mkdirSync(temp, { recursive: true });
     for (const rel of paths) {
       safeRelative(rel);
       const before = parent === null ? null : readGitFile(root, parent, rel);
       const after = readGitFile(root, commit, rel);
-      const entry = {
+      changes.push({
         path: rel,
         kind: before === null ? 'add' : after === null ? 'delete' : 'modify',
         beforeSha: before === null ? null : sha256(before),
         afterSha: after === null ? null : sha256(after),
         beforeBytes: before?.length ?? 0,
         afterBytes: after?.length ?? 0,
-      };
-      changes.push(entry);
-      if (before !== null) {
-        const dest = join(temp, 'before', ...rel.split('/'));
-        mkdirSync(dirname(dest), { recursive: true });
-        writeFileSync(dest, before);
-      }
-      if (after !== null) {
-        const dest = join(temp, 'after', ...rel.split('/'));
-        mkdirSync(dirname(dest), { recursive: true });
-        writeFileSync(dest, after);
-      }
+      });
     }
+    mkdirSync(temp, { recursive: true });
+    copyArchivedSnapshot(root, join(temp, 'snapshot'), archiveSnapshotFilter({ court, temp }));
+    const snapshot = inspectArchivedSnapshot(join(temp, 'snapshot'));
     const manifest = {
-      schema_version: 1,
+      schema_version: 2,
       run_id: runId,
       artifact_sha: artifactSha,
       branch,
@@ -326,10 +398,17 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
       short_commit: short,
       archived_at: new Date().toISOString(),
       changes,
+      snapshot: {
+        root: 'snapshot',
+        included_count: snapshot.files.length,
+        regular_file_count: snapshot.regularFiles,
+        included_bytes: snapshot.totalBytes,
+        files: snapshot.files,
+      },
     };
     writeFileSync(join(temp, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
-    renameSync(temp, target);
-    return { archiveDir: target, short, commit, reused: false, manifest };
+    renameArchiveDir(temp, target);
+    return { archiveDir: target, snapshotDir: join(target, 'snapshot'), short, commit, reused: false, manifest };
   } catch (error) {
     rmSync(temp, { recursive: true, force: true });
     if (error instanceof DeliveryError) throw error;

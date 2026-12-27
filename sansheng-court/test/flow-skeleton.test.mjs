@@ -144,7 +144,7 @@ await test('确定落盘只覆盖工作区：HEAD 不动，不创建留档', asy
   assert.equal(existsSync(join(court, head.slice(0, 7))), false);
 });
 
-await test('确定验收创建一个本地 commit，只用前七位建目录并保存完整哈希', async () => {
+await test('确定验收创建一个本地 commit，并用前七位目录保存完整工作区快照', async () => {
   const { root, court, session } = deliveryFixture();
   const base = git(root, ['rev-parse', 'HEAD']);
   write(root, 'user-staged.txt', 'user staged change\n');
@@ -162,14 +162,72 @@ await test('确定验收创建一个本地 commit，只用前七位建目录并�
   assert.equal(git(root, ['show', `HEAD:user-staged.txt`]), 'user base', '无关暂存内容不夹带进交付 commit');
   assert.match(git(root, ['status', '--short']), /^M  user-staged\.txt$/mu, '用户原暂存仍保留');
   assert.equal(result.archive_dir, join(court, commit.slice(0, 7)));
+  const short = commit.slice(0, 7);
+  const snapshotDir = join(result.archive_dir, 'snapshot');
   const manifest = JSON.parse(readFileSync(join(result.archive_dir, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.schema_version, 2);
   assert.equal(manifest.commit, commit);
   assert.equal(manifest.parent, base);
   assert.equal(manifest.branch, 'delivery-test');
-  assert.equal(manifest.short_commit, commit.slice(0, 7));
+  assert.equal(manifest.short_commit, short);
   assert.deepEqual(manifest.changes.map((change) => [change.path, change.kind]), [['new.txt', 'add'], ['src/app.txt', 'modify']]);
-  assert.equal(readFileSync(join(result.archive_dir, 'after', 'src/app.txt'), 'utf8'), 'version 1\n');
-  assert.equal(readFileSync(join(result.archive_dir, 'before', 'src/app.txt'), 'utf8'), 'version 0\n');
+  assert.equal(manifest.snapshot.root, 'snapshot');
+  assert.equal(readFileSync(join(snapshotDir, 'src/app.txt'), 'utf8'), 'version 1\n');
+  assert.equal(readFileSync(join(snapshotDir, 'new.txt'), 'utf8'), 'new delivery file\n');
+  assert.equal(readFileSync(join(snapshotDir, 'README.md'), 'utf8'), '# fixture\n', '未改动文件也进入快照');
+  assert.equal(readFileSync(join(snapshotDir, 'user-staged.txt'), 'utf8'), 'user staged change\n', '工作区里未提交的用户内容按原样保存');
+  assert.equal(readFileSync(join(snapshotDir, '.sansheng', '.candidate', 'src', 'app.txt'), 'utf8'), 'version 1\n', '项目内非旧存档的运行文件也进入快照');
+  assert.equal(git(join(snapshotDir), ['rev-parse', 'HEAD']), commit, '提交后的 .git 元数据也随项目目录保存');
+  assert.equal(existsSync(join(result.archive_dir, 'before')), false, '不再只保存旧版差异文件');
+  assert.equal(existsSync(join(result.archive_dir, 'after')), false, '不再只保存新版差异文件');
+  const archived = new Map(manifest.snapshot.files.map((file) => [file.path, file]));
+  assert.equal(archived.get('src/app.txt')?.sha256, sha256('version 1\n'));
+  assert.equal(archived.get('src/app.txt')?.bytes, Buffer.byteLength('version 1\n'));
+  assert.equal(manifest.snapshot.regular_file_count, manifest.snapshot.files.filter((file) => file.sha256).length);
+  assert.equal(manifest.snapshot.included_count, manifest.snapshot.files.length);
+  assert.equal(manifest.snapshot.files.some((file) => file.path.startsWith(`.sansheng/${short}/`)), false, '新存档不能递归包含自己');
+  assert.equal(manifest.snapshot.files.some((file) => file.path.startsWith('.sansheng/.archive-')), false, '临时写入目录不进入快照');
+});
+
+await test('连续交付保留全部项目文件，并跳过此前的哈希命名存档', async () => {
+  const { root, court, session: first } = deliveryFixture();
+  write(court, 'deadbee/old.txt', 'legacy archive that must be skipped\n');
+  write(court, 'project-snapshots/0123456789abcdef/repo/baseline.txt', 'baseline snapshot stays eligible\n');
+  first.confirmLanding();
+  const delivered1 = first.confirmAcceptance();
+  const short1 = delivered1.commit.slice(0, 7);
+  const archive1 = first.archive.archiveDir;
+
+  const candidate2 = join(court, '.candidate-second');
+  write(candidate2, 'src/second.txt', 'second delivery\n');
+  write(root, 'local.ignored', 'untracked and ignored content\n');
+  write(root, '.gitignore', '*.ignored\n');
+  const second = new DeliverySession({
+    projectDir: root, courtDir: court, runId: `run-${randomUUID()}`, artifactSha: 'b'.repeat(64), candidateDir: candidate2,
+    changes: [{ path: 'src/second.txt', kind: 'add', beforeSha: null, afterSha: sha256('second delivery\n') }],
+  });
+  second.confirmLanding();
+  const delivered2 = second.confirmAcceptance();
+  const short2 = delivered2.commit.slice(0, 7);
+  assert.notEqual(short1, short2);
+  const snapshot2 = join(second.archive.archiveDir, 'snapshot');
+  const manifest2 = JSON.parse(readFileSync(join(second.archive.archiveDir, 'manifest.json'), 'utf8'));
+
+  for (const rel of ['README.md', 'new.txt', 'src/app.txt', 'src/second.txt', 'user-staged.txt', 'local.ignored', '.gitignore', '.git/HEAD', '.sansheng/.candidate/src/app.txt', '.sansheng/project-snapshots/0123456789abcdef/repo/baseline.txt']) {
+    assert.equal(existsSync(join(snapshot2, ...rel.split('/'))), true, `第二次快照应包含 ${rel}`);
+  }
+  assert.equal(readFileSync(join(snapshot2, 'src/second.txt'), 'utf8'), 'second delivery\n');
+  assert.equal(readFileSync(join(snapshot2, 'local.ignored'), 'utf8'), 'untracked and ignored content\n', '忽略文件和未跟踪文件也完整保存');
+  assert.equal(existsSync(join(snapshot2, '.sansheng', short1)), false, '第一次交付的存档不能嵌进第二次快照');
+  assert.equal(existsSync(join(snapshot2, '.sansheng', 'deadbee')), false, '任何直接位于卷宗下的哈希命名旧存档都要跳过');
+  assert.equal(existsSync(join(snapshot2, '.sansheng', short2)), false, '新存档自身不在快照内');
+  for (const prefix of [`.sansheng/${short1}/`, '.sansheng/deadbee/', `.sansheng/${short2}/`, '.sansheng/.archive-']) {
+    assert.equal(manifest2.snapshot.files.some((file) => file.path.startsWith(prefix)), false, `清单不应登记 ${prefix}`);
+  }
+  assert.equal(readFileSync(join(archive1, 'manifest.json'), 'utf8').includes(delivered1.commit), true, '旧存档保持独立且未被改写');
+  assert.equal(readFileSync(join(archive1, 'snapshot', 'src', 'app.txt'), 'utf8'), 'version 1\n');
+  assert.deepEqual(manifest2.changes.map((change) => [change.path, change.kind]), [['src/second.txt', 'add']]);
+  assert.equal(manifest2.snapshot.files.find((file) => file.path === 'src/second.txt')?.sha256, sha256('second delivery\n'));
 });
 
 await test('落盘后拒绝验收：改动留在工作区但 Git 不新增 commit', async () => {

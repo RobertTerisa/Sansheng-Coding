@@ -105,7 +105,7 @@ const tools = [
   {
     name: 'court_confirm_acceptance',
     description:
-      'Step 6 after files were landed. Opens the final acceptance card only after confirming the landed worktree. Approval creates exactly one local commit on the current branch containing only this delivery, never pushes, then archives the commit diff under .sansheng/<first7OfFullCommitHash>. Rejection creates no commit and returns the candidate to Shangshu. If a previous approval failed at commit or archive, calling again resumes only the unfinished step.',
+      'Step 6 after files were landed. Opens the final acceptance card only after confirming the landed worktree. Approval creates exactly one local commit on the current branch containing only this delivery, never pushes, then archives a complete snapshot of the project worktree under .sansheng/<first7OfFullCommitHash>/snapshot. The snapshot excludes previous hash-named archive folders directly under .sansheng and its own staging directory. Rejection creates no commit and returns the candidate to Shangshu. If a previous approval failed at commit or archive, calling again resumes only the unfinished step.',
     inputSchema: {
       type: 'object',
       properties: { project_dir: { type: 'string' } },
