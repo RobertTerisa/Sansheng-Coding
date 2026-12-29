@@ -128,7 +128,7 @@ function skillDecision(result) {
 
 try {
   await test('失败停止规则覆盖控制器真实 landing/commit/archive 返回，正常对象动作仍可继续', async () => {
-    for (const token of ['isError: true', 'ok: false', 'landing_failed', 'commit_failed', 'commit_needs_review', 'archive_pending', 'committed', 'commit', 'landed_files', '不自动重试']) {
+    for (const token of ['isError: true', 'ok: false', 'shangshu_failed', 'landing_failed', 'commit_failed', 'commit_needs_review', 'archive_pending', 'committed', 'commit', 'landed_files', '不自动重试']) {
       assert.ok(skillText.includes(token), `技能必须明确处理 ${token}`);
     }
 
@@ -278,10 +278,10 @@ try {
     assert.match(openingText, /除 `\.git`\/`\.sansheng` 外没有条目/u);
   });
 
-  await test('模型整次交付偏好与八个真实工具 schema 的参数白名单一致', async () => {
+  await test('模型整次交付偏好与九个真实工具 schema 的参数白名单一致', async () => {
     assert.match(skillText, /整次交付偏好/u);
     assert.match(skillText, /同一个原始值/u);
-    assert.match(skillText, /最终验收 `court_confirm_acceptance` 和只读 `court_status` 永远不带 `model`/u);
+    assert.match(skillText, /轮询 `court_poll_shangshu`、最终验收 `court_confirm_acceptance` 和只读 `court_status` 永远不带 `model`/u);
 
     const modelText = section('## 模型偏好与逐工具参数', '## 人工门禁与交付边界');
     const rows = tableRows(modelText, /^\| `court_/u);
@@ -295,6 +295,7 @@ try {
       court_review_zhongshu: ['project_dir', 'model'],
       court_run_menxia: ['project_dir', 'model'],
       court_run_shangshu: ['project_dir', 'feedback', 'model'],
+      court_poll_shangshu: ['project_dir', 'job_id', 'wait_seconds'],
       court_review_shangshu: ['project_dir', 'model'],
       court_confirm_acceptance: ['project_dir'],
       court_status: ['project_dir'],
@@ -329,6 +330,8 @@ try {
       ['court_run_menxia', { project_dir: projectDir }],
       ['court_run_shangshu', { project_dir: projectDir }],
       ['court_run_shangshu', { project_dir: projectDir, feedback: '按验收意见返工' }],
+      ['court_poll_shangshu', { project_dir: projectDir, job_id: 'shangshu-job-1' }],
+      ['court_poll_shangshu', { project_dir: projectDir, job_id: 'shangshu-job-1', wait_seconds: 15 }],
       ['court_review_shangshu', { project_dir: projectDir }],
       ['court_confirm_acceptance', { project_dir: projectDir }],
       ['court_status', { project_dir: projectDir }],
@@ -337,7 +340,7 @@ try {
       for (const [tool, nextArguments] of successfulPath) {
         const args = buildArgs(tool, nextArguments, explicitModel);
         validate(tool, args);
-        if (tool === 'court_confirm_acceptance' || tool === 'court_status') {
+        if (tool === 'court_poll_shangshu' || tool === 'court_confirm_acceptance' || tool === 'court_status') {
           assert.equal('model' in args, false, `${tool} 永远不带 model`);
         } else if (explicitModel === undefined) {
           assert.equal('model' in args, false, `${tool} 未指定时省略 model`);

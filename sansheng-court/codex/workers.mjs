@@ -6,7 +6,7 @@ import { appendFileSync, writeFileSync } from 'node:fs';
  * The installed MCP server is disabled for children; stage workers cannot open
  * Sansheng gates or recursively start more court runs.
  */
-export async function runCodexWorker({ stage, cwd, prompt, logBase, model, timeoutMs = 600000, onProgress }) {
+export async function runCodexWorker({ stage, cwd, prompt, logBase, model, timeoutMs = 0, onProgress }) {
   const stdoutPath = `${logBase}.jsonl`;
   const stderrPath = `${logBase}.stderr.log`;
   writeFileSync(stdoutPath, '', 'utf8');
@@ -50,10 +50,14 @@ export async function runCodexWorker({ stage, cwd, prompt, logBase, model, timeo
         note(`worker 正在运行，已持续 ${Math.floor((now - startedAt) / 1000)} 秒`);
       }
     }, 5000);
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill();
-    }, timeoutMs);
+    const numericTimeout = Number(timeoutMs);
+    const effectiveTimeoutMs = Number.isFinite(numericTimeout) && numericTimeout > 0 ? numericTimeout : 0;
+    const timer = effectiveTimeoutMs > 0
+      ? setTimeout(() => {
+        timedOut = true;
+        child.kill();
+      }, effectiveTimeoutMs)
+      : null;
 
     child.stdout.on('data', (chunk) => {
       const text = chunk.toString();
@@ -80,14 +84,14 @@ export async function runCodexWorker({ stage, cwd, prompt, logBase, model, timeo
     });
     child.stderr.on('data', (chunk) => appendFileSync(stderrPath, chunk.toString(), 'utf8'));
     child.on('error', (error) => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       clearInterval(heartbeat);
       reject(new Error(`无法启动 Codex stage worker：${error.message}`));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      if (timer) clearTimeout(timer);
       clearInterval(heartbeat);
-      if (timedOut) return reject(new Error(`${stage} worker 超过 ${Math.round(timeoutMs / 1000)} 秒`));
+      if (timedOut) return reject(new Error(`${stage} worker 超过 ${Math.round(effectiveTimeoutMs / 1000)} 秒`));
       if (code !== 0) return reject(new Error(`${stage} worker 退出码 ${code}，详见 ${stderrPath}`));
       resolve({ stage, stdoutPath, stderrPath, lastMessage });
     });

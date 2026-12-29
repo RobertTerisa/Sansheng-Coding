@@ -11,7 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   cpSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const DELIVERY_PHASE = Object.freeze({
   awaitingLanding: 'awaiting_landing',
@@ -249,8 +249,33 @@ function readGitFile(projectDir, revision, rel) {
   return runGit(projectDir, ['cat-file', 'blob', oid], { encoding: 'buffer' }).stdout;
 }
 
-const ARCHIVE_DIR_NAME = /^[0-9a-f]{7,64}$/iu;
 const ARCHIVE_STAGING_PREFIX = '.archive-';
+
+/** Runtime records that exist only because Sansheng-Coding ran. */
+export const ARCHIVE_RUNTIME_ENTRIES = Object.freeze([
+  '01-spec.md',
+  '02-arch.md',
+  '03-redteam.md',
+  '04-todo.json',
+  'DECISIONS.md',
+  'journal.jsonl',
+  'state.json',
+  'run-config.json',
+  'delivery.json',
+  'evidence',
+  'logs',
+  'snapshots',
+]);
+
+/** Runtime working copies derived from the user repository; never archived. */
+export const ARCHIVE_TRANSIENT_ENTRIES = Object.freeze([
+  '05-impl',
+  'candidates',
+  'delivery-candidates',
+  'project-snapshots',
+  '.runs',
+  'state.json.tmp',
+]);
 
 function renameArchiveDir(source, target) {
   for (let attempt = 0; ; attempt += 1) {
@@ -266,44 +291,43 @@ function renameArchiveDir(source, target) {
   }
 }
 
-/** Exclude previous hash-named archives and the staging tree being written. */
-function archiveSnapshotFilter({ court, temp }) {
-  const staging = resolve(temp);
-  return (source) => {
-    const full = resolve(source);
-    if (full === staging) return false;
-    if (dirname(full) !== court) return true;
-    const name = basename(full);
-    if (name.startsWith(ARCHIVE_STAGING_PREFIX)) return false;
-    return !(ARCHIVE_DIR_NAME.test(name) && lstatSync(full).isDirectory());
-  };
-}
-
-/** Copy entry by entry because the staging directory necessarily lives inside the source tree. */
-function copyArchivedSnapshot(sourceDir, destDir, shouldKeep) {
-  mkdirSync(destDir, { recursive: true });
-  for (const entry of readdirSync(sourceDir, { withFileTypes: true })) {
-    const source = join(sourceDir, entry.name);
-    if (shouldKeep(source)) {
-      const dest = join(destDir, entry.name);
-      if (entry.isSymbolicLink()) {
-        cpSync(source, dest, { recursive: true, dereference: false, verbatimSymlinks: true, preserveTimestamps: true });
-      } else if (entry.isDirectory()) {
-        copyArchivedSnapshot(source, dest, shouldKeep);
-      } else if (entry.isFile()) {
-        copyFileSync(source, dest);
-      } else {
-        throw new DeliveryError('UNSUPPORTED_ARCHIVE_ENTRY', `留档遇到不支持的目录项：${source}`);
-      }
+function removePathWithRetry(target) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      rmSync(target, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!['EACCES', 'EBUSY', 'ENOTEMPTY', 'EPERM'].includes(error.code) || attempt >= 7) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * (attempt + 1));
     }
   }
 }
 
-/** Inventory the copied tree, so the manifest describes archived bytes rather than the live worktree. */
-function inspectArchivedSnapshot(snapshotDir) {
+function copyRuntimeEntry(source, dest) {
+  const info = lstatSync(source);
+  if (info.isSymbolicLink()) {
+    cpSync(source, dest, { recursive: true, dereference: false, verbatimSymlinks: true });
+    return;
+  }
+  if (info.isFile()) {
+    mkdirSync(dirname(dest), { recursive: true });
+    copyFileSync(source, dest);
+    return;
+  }
+  if (info.isDirectory()) {
+    mkdirSync(dest, { recursive: true });
+    for (const entry of readdirSync(source, { withFileTypes: true })) {
+      copyRuntimeEntry(join(source, entry.name), join(dest, entry.name));
+    }
+    return;
+  }
+  throw new DeliveryError('UNSUPPORTED_ARCHIVE_ENTRY', `留档遇到不支持的目录项：${source}`);
+}
+
+/** Inventory archived runtime records so the manifest describes actual archived bytes. */
+function inspectArchivedRecords(rootDir) {
   const files = [];
   let totalBytes = 0;
-  let regularFiles = 0;
   const walk = (dir, prefix = '') => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
@@ -315,24 +339,47 @@ function inspectArchivedSnapshot(snapshotDir) {
       } else if (entry.isFile()) {
         const bytes = readFileSync(full);
         files.push({ path: rel, sha256: sha256(bytes), bytes: bytes.length });
-        regularFiles += 1;
         totalBytes += bytes.length;
       } else {
         throw new DeliveryError('UNSUPPORTED_ARCHIVE_ENTRY', `留档遇到不支持的目录项：${rel}`);
       }
     }
   };
-  walk(snapshotDir);
+  walk(rootDir);
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { files, regularFiles, totalBytes };
+  return { files, totalBytes };
+}
+
+/** Mark the archived delivery.json as settled; the live copy is removed after archive succeeds. */
+function settleArchivedDelivery(tempDir, { archiveDir, archivedAt }) {
+  const file = join(tempDir, 'delivery.json');
+  if (!existsSync(file)) return;
+  let data;
+  try { data = JSON.parse(readFileSync(file, 'utf8')); } catch { return; }
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return;
+  data.phase = 'delivered';
+  data.archive_dir = archiveDir;
+  data.last_error = null;
+  data.updated_at = archivedAt;
+  writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
+}
+
+function cleanupRuntimeSources(court, runtimeEntries, includeTransient) {
+  const allowed = new Set(ARCHIVE_RUNTIME_ENTRIES);
+  const targets = [...new Set(runtimeEntries)].filter((name) => allowed.has(name));
+  if (includeTransient) targets.push(...ARCHIVE_TRANSIENT_ENTRIES);
+  for (const name of targets) {
+    const full = join(court, name);
+    if (existsSync(full)) removePathWithRetry(full);
+  }
 }
 
 /**
- * Persist the complete worktree under `.sansheng/<commit[0..7]>/snapshot/`.
- * Every entry in the project directory is copied as it exists when the archive
- * runs, except hash-named archives directly below the court directory and the
- * archive's own staging directory. The name is a prefix of the full OID; the
- * full OID stays canonical.
+ * Move the runtime-only records into `.sansheng/<commit[0..7]>/`.
+ * Repo files, `.git`, and derived working copies stay out of the archive because
+ * Git already tracks them. After the archive is complete, the archived records
+ * and transient working copies are deleted from `.sansheng/` itself.
+ * The directory name is a prefix of the full OID; the full OID stays canonical.
  */
 export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent, branch, runId, artifactSha }) {
   const root = resolve(projectDir);
@@ -350,8 +397,7 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
   if (actualBranch !== branch) throw new DeliveryError('BRANCH_CHANGED', `交付分支已从 ${branch} 变为 ${actualBranch}`);
   // A failed archive may be retried after the user commits more work. The
   // delivery commit only has to remain reachable from the same branch; the
-  // manifest diff is read from commit objects, while the snapshot captures
-  // the worktree as it exists when archiving succeeds.
+  // manifest diff is read from the commit objects themselves.
   if (runGit(root, ['merge-base', '--is-ancestor', commit, 'HEAD'], { allowFailure: true }).status !== 0) {
     throw new DeliveryError('COMMIT_NOT_ON_BRANCH', '待留档 commit 已不在当前分支历史中');
   }
@@ -360,7 +406,13 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
   if (existsSync(target)) {
     let previous;
     try { previous = JSON.parse(readFileSync(join(target, 'manifest.json'), 'utf8')); } catch { previous = null; }
-    if (previous?.commit === commit) return { archiveDir: target, snapshotDir: join(target, 'snapshot'), short, commit, reused: true };
+    if (previous?.commit === commit) {
+      // A crash may happen after the archive rename but before live records are
+      // deleted. Finish that cleanup when retrying the same commit.
+      const recorded = Array.isArray(previous?.records?.entries) ? previous.records.entries : [];
+      cleanupRuntimeSources(court, recorded, (previous?.schema_version ?? 0) >= 3);
+      return { archiveDir: target, short, commit, reused: true };
+    }
     throw new DeliveryError('ARCHIVE_COLLISION', `留档目录 ${short} 已存在且属于另一个 commit`, { existing: previous?.commit ?? null, commit });
   }
 
@@ -371,6 +423,7 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
   mkdirSync(court, { recursive: true });
   const temp = join(court, `${ARCHIVE_STAGING_PREFIX}${randomUUID()}`);
   const changes = [];
+  let renamed = false;
   try {
     for (const rel of paths) {
       safeRelative(rel);
@@ -386,31 +439,42 @@ export function archiveCommittedDelivery({ projectDir, courtDir, commit, parent,
       });
     }
     mkdirSync(temp, { recursive: true });
-    copyArchivedSnapshot(root, join(temp, 'snapshot'), archiveSnapshotFilter({ court, temp }));
-    const snapshot = inspectArchivedSnapshot(join(temp, 'snapshot'));
+    const entries = [];
+    for (const name of ARCHIVE_RUNTIME_ENTRIES) {
+      const source = join(court, name);
+      if (!existsSync(source)) continue;
+      copyRuntimeEntry(source, join(temp, name));
+      entries.push(name);
+    }
+    const archivedAt = new Date().toISOString();
+    settleArchivedDelivery(temp, { archiveDir: target, archivedAt });
+    const records = inspectArchivedRecords(temp);
     const manifest = {
-      schema_version: 2,
+      schema_version: 3,
       run_id: runId,
       artifact_sha: artifactSha,
       branch,
       commit,
       parent,
       short_commit: short,
-      archived_at: new Date().toISOString(),
+      archived_at: archivedAt,
       changes,
-      snapshot: {
-        root: 'snapshot',
-        included_count: snapshot.files.length,
-        regular_file_count: snapshot.regularFiles,
-        included_bytes: snapshot.totalBytes,
-        files: snapshot.files,
+      records: {
+        entries,
+        included_count: records.files.length,
+        included_bytes: records.totalBytes,
+        files: records.files,
       },
     };
     writeFileSync(join(temp, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf8');
     renameArchiveDir(temp, target);
-    return { archiveDir: target, snapshotDir: join(target, 'snapshot'), short, commit, reused: false, manifest };
+    renamed = true;
+    cleanupRuntimeSources(court, entries, true);
+    return { archiveDir: target, short, commit, reused: false, manifest };
   } catch (error) {
-    rmSync(temp, { recursive: true, force: true });
+    if (!renamed) {
+      try { removePathWithRetry(temp); } catch { /* best effort */ }
+    }
     if (error instanceof DeliveryError) throw error;
     throw new DeliveryError('ARCHIVE_FAILED', `写留档失败：${error.message}`, { commit, branch, parent });
   }
@@ -468,16 +532,16 @@ export class DeliverySession {
   }
 
   /** Gate 2: commit what is in the landed worktree, then archive that commit. */
-  confirmAcceptance() {
-    if (this.phase === DELIVERY_PHASE.commitFailed) return this.retryCommit();
+  confirmAcceptance(options = {}) {
+    if (this.phase === DELIVERY_PHASE.commitFailed) return this.retryCommit(options);
     if (this.phase === DELIVERY_PHASE.archivePending) return this.retryArchive();
     if (this.phase !== DELIVERY_PHASE.landedPendingAcceptance) throw new DeliveryError('BAD_PHASE', `当前阶段 ${this.phase} 不能确定验收`);
-    return this.commitAndArchive();
+    return this.commitAndArchive(options);
   }
 
-  retryCommit() {
+  retryCommit(options = {}) {
     if (this.phase !== DELIVERY_PHASE.commitFailed) throw new DeliveryError('BAD_PHASE', '只有 commit 失败后才能重试提交');
-    return this.commitAndArchive();
+    return this.commitAndArchive(options);
   }
 
   retryArchive() {
@@ -485,7 +549,7 @@ export class DeliverySession {
     return this.runArchive();
   }
 
-  commitAndArchive() {
+  commitAndArchive(options = {}) {
     this.phase = DELIVERY_PHASE.committing;
     try {
       this.commit = this.adapters.commit({
@@ -501,6 +565,16 @@ export class DeliverySession {
       if (!error?.detail?.commit) this.phase = DELIVERY_PHASE.commitFailed;
       else { this.commit = error.detail; this.phase = DELIVERY_PHASE.commitNeedsReview; }
       throw error;
+    }
+    this.phase = DELIVERY_PHASE.archivePending;
+    this.lastError = null;
+    if (typeof options.beforeArchive === 'function') {
+      try {
+        options.beforeArchive(this);
+      } catch (error) {
+        this.lastError = error;
+        throw error;
+      }
     }
     return this.runArchive();
   }

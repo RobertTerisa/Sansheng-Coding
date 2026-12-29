@@ -6,10 +6,18 @@ import { join, resolve } from 'node:path';
 import { DEFAULT_BUDGET } from '../src/machine.ts';
 import { loadState } from '../src/journal.ts';
 import { GreenfieldCourt } from './controller.mjs';
+import { formatStageProgress, ShangshuJobManager } from './jobs.mjs';
 
 const send = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 const pendingElicitations = new Map();
 let nextElicitation = 1;
+
+function stageTimeoutMs() {
+  const raw = process.env.SANSHENG_STAGE_TIMEOUT_MS;
+  if (raw === undefined || raw === '') return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
 
 function elicit(params) {
   const id = `sansheng-question-${nextElicitation++}`;
@@ -18,6 +26,10 @@ function elicit(params) {
     send({ jsonrpc: '2.0', id, method: 'elicitation/create', params });
   });
 }
+
+const shangshuJobs = new ShangshuJobManager({
+  courtFactory: (options) => new GreenfieldCourt({ ...options, spec: '', elicit }),
+});
 
 const tools = [
   {
@@ -77,7 +89,7 @@ const tools = [
   {
     name: 'court_run_shangshu',
     description:
-      'Step 4 after all Menxia tasks are decided, or after a Shangshu rejection. If needed applies submit, runs Shangshu implementation and tests, stops at shangshu_gate, and returns phase=shangshu_acceptance_ready with acceptance_message. The assistant MUST send acceptance_message to the conversation and then call court_review_shangshu.',
+      'Step 4 after all Menxia tasks are decided, or after a Shangshu rejection. Applies submit if needed, starts the Shangshu implementation/test worker as a background job, and returns IMMEDIATELY with phase=shangshu_running and a job_id. It never waits for implementation or tests. The assistant must call court_poll_shangshu with the returned job_id and keep polling while phase=shangshu_running. When the job finishes, show acceptance_message and call court_review_shangshu.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -86,6 +98,20 @@ const tools = [
         model: { type: 'string' },
       },
       required: ['project_dir'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'court_poll_shangshu',
+    description:
+      'Poll the background Shangshu job created by court_run_shangshu. Waits up to wait_seconds (default 15, max 30) for a state change. While phase=shangshu_running, call this tool again with the SAME project_dir and job_id; never start a duplicate job. When implementation and tests finish, returns phase=shangshu_acceptance_ready with acceptance_message and next_action court_review_shangshu. A failed job returns ok=false, phase=shangshu_failed, and stops.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_dir: { type: 'string' },
+        job_id: { type: 'string', description: 'job_id returned by court_run_shangshu or an earlier poll.' },
+        wait_seconds: { type: 'number', minimum: 0, maximum: 30, default: 15, description: 'Maximum seconds this poll waits for a state change.' },
+      },
+      required: ['project_dir', 'job_id'], additionalProperties: false,
     },
   },
   {
@@ -105,7 +131,7 @@ const tools = [
   {
     name: 'court_confirm_acceptance',
     description:
-      'Step 6 after files were landed. Opens the final acceptance card only after confirming the landed worktree. Approval creates exactly one local commit on the current branch containing only this delivery, never pushes, then archives a complete snapshot of the project worktree under .sansheng/<first7OfFullCommitHash>/snapshot. The snapshot excludes previous hash-named archive folders directly under .sansheng and its own staging directory. Rejection creates no commit and returns the candidate to Shangshu. If a previous approval failed at commit or archive, calling again resumes only the unfinished step.',
+      'Step 6 after files were landed. Opens the final acceptance card only after confirming the landed worktree. Approval creates exactly one local commit on the current branch containing only this delivery, never pushes, then moves the runtime-only records under .sansheng/<first7OfFullCommitHash>/ (manifest.json plus spec/arch/redteam/todo/decisions/journal/state/run-config/delivery/evidence/logs/snapshots). Repository files and derived working copies are not archived because Git tracks them; after the archive completes, the archived runtime records and transient working copies are deleted from .sansheng itself. Rejection creates no commit and returns the candidate to Shangshu. If a previous approval failed at commit or archive, calling again resumes only the unfinished step.',
     inputSchema: {
       type: 'object',
       properties: { project_dir: { type: 'string' } },
@@ -134,16 +160,9 @@ function textResult(value, isError = false) {
 
 function createProgressReporter(token) {
   let progress = 0;
-  const stageName = { zhongshu_draft: '中书省', menxia_review: '门下省', menxia_query: '门下省重评', shangshu_impl: '尚书省' };
   return (message, data) => {
     if (token === undefined || token === null) return;
-    let text = String(message);
-    const stage = text.match(/^(zhongshu_draft|menxia_review|menxia_query|shangshu_impl)\b/u)?.[1];
-    if (stage && data?.detail) text = `${stageName[stage]}：${data.detail}`;
-    else if (stage && text.endsWith('worker 启动')) text = `${stageName[stage]}正在执行阶段任务`;
-    else if (stage && text.endsWith('worker 完成')) text = `${stageName[stage]}模型回合完成，正在整理产物`;
-    else if (stage && text.includes('产物已过验收门')) text = `${stageName[stage]}产物已生成，正在写入账本`;
-    else if (message === 'state') text = `阶段状态更新：${data?.stage ?? ''}（${data?.event ?? ''}）`;
+    const text = formatStageProgress(message, data);
     progress += 1;
     send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress, message: text } });
   };
@@ -160,16 +179,35 @@ async function callTool(name, args = {}, meta = {}) {
     const deliveryPath = join(courtDir, 'delivery.json');
     const mode = existsSync(configPath) ? JSON.parse(readFileSync(configPath, 'utf8')).mode : 'greenfield';
     const delivery = existsSync(deliveryPath) ? JSON.parse(readFileSync(deliveryPath, 'utf8')) : null;
-    return textResult({ project_dir: projectDir, mode, replayed_from_journal: true, state: loaded.state, delivery, journal_tail: tail });
+    const shangshuJob = shangshuJobs.statusForProject(projectDir);
+    return textResult({ project_dir: projectDir, mode, replayed_from_journal: true, state: loaded.state, delivery, shangshu_job: shangshuJob, journal_tail: tail });
   }
-  if (['court_draft_greenfield', 'court_draft_existing', 'court_review_zhongshu', 'court_run_menxia', 'court_run_shangshu', 'court_review_shangshu', 'court_confirm_acceptance'].includes(name)) {
+  if (name === 'court_poll_shangshu') {
+    return textResult(await shangshuJobs.poll({
+      projectDir: args.project_dir,
+      jobId: args.job_id,
+      waitSeconds: args.wait_seconds,
+    }));
+  }
+  if (name === 'court_run_shangshu') {
+    const reportProgress = createProgressReporter(meta.progressToken);
+    const job = shangshuJobs.start({
+      projectDir: args.project_dir,
+      feedback: args.feedback,
+      model: args.model,
+      timeoutMs: stageTimeoutMs(),
+    });
+    reportProgress('尚书后台作业已启动', { job_id: job.job_id });
+    return textResult(job);
+  }
+  if (['court_draft_greenfield', 'court_draft_existing', 'court_review_zhongshu', 'court_run_menxia', 'court_review_shangshu', 'court_confirm_acceptance'].includes(name)) {
     const reportProgress = createProgressReporter(meta.progressToken);
     reportProgress('三省流程已启动，正在准备当前阶段');
     const court = new GreenfieldCourt({
       projectDir: args.project_dir,
       spec: ['court_draft_greenfield', 'court_draft_existing'].includes(name) ? args.spec : '',
       model: args.model,
-      timeoutMs: Number(process.env.SANSHENG_STAGE_TIMEOUT_MS || 600000),
+      timeoutMs: stageTimeoutMs(),
       elicit,
       progress: (message, data) => {
         process.stderr.write(`[sansheng] ${new Date().toISOString()} ${message}${data ? ` ${JSON.stringify(data)}` : ''}\n`);
@@ -180,7 +218,6 @@ async function callTool(name, args = {}, meta = {}) {
     if (name === 'court_draft_existing') return textResult(await court.startExisting(args.whitelist));
     if (name === 'court_review_zhongshu') return textResult(await court.reviewZhongshu());
     if (name === 'court_run_menxia') return textResult(await court.runMenxia());
-    if (name === 'court_run_shangshu') return textResult(await court.runShangshu(args.feedback));
     if (name === 'court_review_shangshu') return textResult(await court.reviewShangshu());
     return textResult(await court.confirmAcceptance());
   }
@@ -203,8 +240,8 @@ async function handle(message) {
       result: {
         protocolVersion: message.params?.protocolVersion ?? '2025-06-18',
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'sansheng-court-codex', version: '0.6.0' },
-        instructions: 'Follow next_action after every intermediate phase. Review tools return immediately after the human decision; worker tools must be separate calls. Always show draft_message before Zhongshu review and acceptance_message before Shangshu review. court_review_shangshu only confirms landing and never commits. After it returns landed_pending_acceptance, call court_confirm_acceptance for final acceptance. Only phase=delivered is final; never push.',
+        serverInfo: { name: 'sansheng-court-codex', version: '0.6.1' },
+        instructions: 'Follow next_action after every intermediate phase. Review tools return immediately after the human decision. court_run_shangshu starts a background job and returns immediately with job_id; poll it with court_poll_shangshu while phase=shangshu_running and never start a duplicate job. Always show draft_message before Zhongshu review and acceptance_message before Shangshu review. court_review_shangshu only confirms landing and never commits. After it returns landed_pending_acceptance, call court_confirm_acceptance for final acceptance. Only phase=delivered is final; never push.',
       },
     });
     return;

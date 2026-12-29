@@ -13,7 +13,7 @@ description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”�
 
 1. MCP 标出 `isError: true`，报告工具原文的错误并停止。
 2. 工作流结果是 `ok: false`，报告 `reason` 或错误说明并停止；即使此时 `next_action` 是对象也不调用、不自动重试。
-3. 处于失败或人工检查阶段也停止，包括 `landing_failed`、`commit_failed`、`commit_needs_review`、`archive_pending`，以及 `*_failed`、`*_cancelled` 阶段。
+3. 处于失败或人工检查阶段也停止，包括 `shangshu_failed`、`landing_failed`、`commit_failed`、`commit_needs_review`、`archive_pending`，以及 `*_failed`、`*_cancelled` 阶段。
 4. `next_action` 是字符串、缺失或不是已知 Court 工具的对象时，把其中的取消、待处理或失败说明告诉用户并停下。
 
 命中停止项时，要按结果里的真实字段说明原因、`landed_files` 或落盘是否已确认、`committed` 与 `commit` 状态，并复述用户下一步能做什么；只复述 `next_action` / `instruction` 的建议，不把它当作立即调用授权。尤其不要把 `commit_needs_review` 说成验收通过，不要把 `archive_pending` 说成留档完成，也不要为 `landing_failed` 猜测文件已经完整落盘。只有用户了解状态并明确要求重试、且原因已经处理时，才重新进入对应工具。
@@ -46,7 +46,7 @@ description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”�
 |---|---|---|---|
 | `state.stage=zhongshu_gate` | 否，中书草稿待批 | `court_review_zhongshu` | 先完整展示卷宗中现有的草稿与骨架清单；用户明确要求重开中书批红卡。 |
 | `state.stage=menxia_per_task` | 否，仍有待决条目或等待交尚书 | 有 pending 任务时 `court_run_menxia`；全部已决时 `court_run_shangshu` | 核对 `state.tasks`；用户明确要求恢复逐条审或交由尚书，已决状态保持不变。 |
-| `state.stage=shangshu_impl` | 否，尚书实现未完成或需返工 | `court_run_shangshu` | 门下任务均已决；失败原因已处理，或用户明确给出返工反馈；仅把明确反馈放入 `feedback`。 |
+| `state.stage=shangshu_impl` | 否，尚书实现未完成或需返工 | 有活动作业时 `court_poll_shangshu`；无活动作业时 `court_run_shangshu` | 先看 `court_status.shangshu_job`；门下任务均已决，失败原因已处理，或用户明确给出返工反馈；仅把明确反馈放入 `feedback`。 |
 | `state.stage=shangshu_gate` 且无已落盘交付 | 否，候选等待确定落盘 | `court_review_shangshu` | 先完整展示卷宗中现有候选与证据，用户明确要求重开确定落盘卡；不能把它当作最终验收。 |
 | `delivery.phase=landed_pending_acceptance` | 否，文件已落盘但尚未提交 | `court_confirm_acceptance` | 用户已了解落盘结果并明确要求做最终验收；不要再次落盘。 |
 | `delivery.phase=commit_failed` | 否，文件已落盘但 commit 未成功 | `court_confirm_acceptance` | 先说明未提交；用户明确要求重试前先处理 Git 身份、钩子或分支等失败原因，重试只补未完成的提交。 |
@@ -58,12 +58,13 @@ description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”�
 ## 用成功结果推进
 
 - 把结果中的 `draft_message`、`acceptance_message` 原文完整发到当前对话，不能只给摘要。展示后才允许调用对应的复核工具。中书否决后返回的新草稿、尚书退回后产生的新候选，都要再次完整展示，之后才打开下一张相应卡片。
-- 仅在通过停止检查且 `next_action` 为对象时，按 `next_action.tool`、`next_action.arguments` 与 `instruction` 调用一次。允许的工作流动作只有 `court_review_zhongshu`、`court_run_menxia`、`court_run_shangshu`、`court_review_shangshu` 和 `court_confirm_acceptance`，且必须针对同一 `project_dir`。不要把工具结果当用户批准，不并行施工，不改用 shell 实现阶段工作。
+- 尚书施工已改成后台作业：`court_run_shangshu` 只启动作业并立即返回 `phase=shangshu_running`、`job_id` 和 `next_action`，不会直接给出验收报告。随后必须调用 `court_poll_shangshu`；只要结果仍为 `ok: true`、`phase=shangshu_running`，就按新的 `next_action` 继续轮询同一个 `job_id`，可向用户简述 `progress` 或 `recent_progress`。不要再次调用 `court_run_shangshu`，也不要把 `shangshu_running` 当作完成。作业完成后的轮询结果才会携带 `phase=shangshu_acceptance_ready` 与完整 `acceptance_message`。
+- 仅在通过停止检查且 `next_action` 为对象时，按 `next_action.tool`、`next_action.arguments` 与 `instruction` 调用一次。允许的工作流动作只有 `court_review_zhongshu`、`court_run_menxia`、`court_run_shangshu`、`court_poll_shangshu`、`court_review_shangshu` 和 `court_confirm_acceptance`，且必须针对同一 `project_dir`。不要把工具结果当用户批准，不并行施工，不改用 shell 实现阶段工作。
 - `court_status` 是只读查询，永远只传 `project_dir`；它不授予恢复或批准权限。
 
 ## 模型偏好与逐工具参数
 
-用户在本轮开卷时明确指定的 `model` 是整次交付偏好：如需携带，就在每个通过停止检查、`ok: true` 且带对象型 `next_action` 的后续调用上使用同一个原始值，并且只在该工具的参数表允许 `model` 时附加。用户没有明确指定时，整个流程都省略 `model`，由服务端使用默认值；不要从摘要、日志或模型回执推断，也不要传给不接收它的工具。最终验收 `court_confirm_acceptance` 和只读 `court_status` 永远不带 `model`。
+用户在本轮开卷时明确指定的 `model` 是整次交付偏好：如需携带，就在每个通过停止检查、`ok: true` 且带对象型 `next_action` 的后续调用上使用同一个原始值，并且只在该工具的参数表允许 `model` 时附加。用户没有明确指定时，整个流程都省略 `model`，由服务端使用默认值；不要从摘要、日志或模型回执推断，也不要传给不接收它的工具。尚书 worker 的模型只传给 `court_run_shangshu`，后续轮询 `court_poll_shangshu` 不带 `model`。轮询 `court_poll_shangshu`、最终验收 `court_confirm_acceptance` 和只读 `court_status` 永远不带 `model`。
 
 每次调用前核对参数键，只发送下表属于该工具的属性；缺少必需参数、出现未知属性或与 `next_action.arguments` 矛盾时停下说明，不自行补造。失败结果、字符串提示和只读状态查询都不附加模型偏好。
 
@@ -74,6 +75,7 @@ description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”�
 | `court_review_zhongshu` | `project_dir`, [`model`] |
 | `court_run_menxia` | `project_dir`, [`model`] |
 | `court_run_shangshu` | `project_dir`, [`feedback`], [`model`] |
+| `court_poll_shangshu` | `project_dir`, `job_id`, [`wait_seconds`] |
 | `court_review_shangshu` | `project_dir`, [`model`] |
 | `court_confirm_acceptance` | `project_dir` |
 | `court_status` | `project_dir` |
@@ -83,4 +85,4 @@ description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”�
 - `court_review_zhongshu`、`court_run_menxia` 内的逐条卡、`court_review_shangshu` 和 `court_confirm_acceptance` 会向用户发原生表单。让用户自己填写；不要预填答案、代选“同意”、把取消当作拒绝，或根据用户此前一句“都听你的”构造表单结果。门下逐条卡取消后本次工具会立即返回，先向用户说明取消结果，等待用户再次明确调用。
 - “确定落盘”只写候选，仍需单独的“最终验收”。只有结果明确为 `ok: true`、`is_final: true`、`phase: delivered` 才算交付完成；汇报实际本地提交与留档结果，绝不 push。
 
-不要在工具仍在执行或等待人工卡片时另开同一项目的流程。保持现有 Court 证据和提交规则，不手改 `.sansheng/state.json` 或 journal。
+不要在尚书后台作业运行中另开同一项目的流程或再次启动尚书；只使用已有 `job_id` 轮询。工具等待人工卡片时也不要另开同一项目。保持现有 Court 证据和提交规则，不手改 `.sansheng/state.json` 或 journal。

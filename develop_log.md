@@ -416,3 +416,7 @@ Codex 0.2.0 已复用回放与原子 state 写；`active_ms`、完整重试/熔�
 原始设计全文以归档文件为准；本日志只保存现行结论、决策关系与可核对状态。
 
 > 0.6.0 更新：上述“仅绿地、已有项目待实施、插件不 commit”的描述是 0.5.1 历史状态。现行实现已增加 `court_draft_existing`、白名单 Git 快照、已有项目候选副本、`court_review_shangshu` 确定落盘、`court_confirm_acceptance` 最终验收，以及成功后本地 commit 与 `.sansheng/<commit前7位>/` 改动留档；不执行 push。现行细节以 `sansheng-court/README.codex.md` 和 `agent_development.md` 为准。
+
+> 0.6.1 更新：尚书施工改为 MCP 后台作业。`court_run_shangshu` 只启动并立即返回 `phase=shangshu_running` / `job_id`；`court_poll_shangshu` 轮询进度并在完成后返回 `acceptance_message`。worker 默认不再有 10 分钟硬截止，同一项目运行中重复启动会复用作业，失败落账为 `shangshu_failed`。
+
+> 0.6.1 留档收敛：最终验收只把 sansheng-coding 运行时独有记录移入 `.sansheng/<commit前7位>/`（manifest、卷宗、WAL、决策、证据、日志与内容寻址快照）；仓库文件由 Git 追踪，不再复制完整工作区或 `before/`、`after/`。留档成功后删除 `.sansheng` 中已归档记录与派生工作副本，仅保留留档目录；留档失败时记录留在原位，重试只补留档与清理。

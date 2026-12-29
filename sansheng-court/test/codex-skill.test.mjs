@@ -190,7 +190,7 @@ try {
     const receiptPath = join(dest, 'install-receipt.json');
     const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
     assert.deepEqual(receipt.skill, { path: installedSkill, marker, sha256: expectedSha });
-    assert.equal(receipt.tools.length, 8);
+    assert.equal(receipt.tools.length, 9);
 
     const rootReadme = readFileSync(join(projectRoot, 'README.md'), 'utf8');
     const codexReadme = readFileSync(join(courtRoot, 'README.codex.md'), 'utf8');
@@ -224,7 +224,7 @@ try {
     assert.equal(Buffer.compare(readFileSync(join(userSkillDir, 'SKILL.md')), userSkill), 0);
 
     const oldTools = await selfTestInstalled(dest);
-    assert.equal(oldTools.length, 8, '失败后旧安装必须仍可完成 MCP 工具自检');
+    assert.equal(oldTools.length, 9, '失败后旧安装必须仍可完成 MCP 工具自检');
   });
 
   console.log(`Codex skill installer: ${passed}/${passed} passed`);

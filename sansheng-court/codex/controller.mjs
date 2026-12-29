@@ -575,7 +575,7 @@ export class GreenfieldCourt {
     };
   }
 
-  async runShangshu(feedback = '') {
+  prepareShangshuStart() {
     this.loadExisting();
     if (this.state.stage === 'menxia_per_task') {
       if (Object.values(this.state.tasks).some((status) => status === 'pending')) {
@@ -585,6 +585,10 @@ export class GreenfieldCourt {
     } else if (this.state.stage !== 'shangshu_impl') {
       throw new Error(`当前状态为 ${this.state.stage}，不能运行尚书阶段`);
     }
+  }
+
+  async runShangshu(feedback = '') {
+    this.prepareShangshuStart();
     return await this.runShangshuToAcceptance(feedback);
   }
 
@@ -816,6 +820,9 @@ export class GreenfieldCourt {
     this.loadExisting();
     if (this.delivery?.phase === DELIVERY_PHASE.delivered) return this.deliveryResult(this.restoreDeliverySession());
     if (!this.delivery) throw new Error('尚书候选还没有确定落盘；请先调用 court_review_shangshu');
+    if ([DELIVERY_PHASE.commitFailed, DELIVERY_PHASE.archivePending, DELIVERY_PHASE.commitNeedsReview].includes(this.delivery.phase)) {
+      return this.finishAcceptance(this.restoreDeliverySession());
+    }
     if (this.state.stage !== 'shangshu_gate' || !this.state.artifact) {
       if (this.delivery.phase === DELIVERY_PHASE.landedRejected && this.state.stage === 'shangshu_impl') {
         throw new Error('上次落盘已被最终验收拒绝，尚书需要先返工；请调用 court_run_shangshu');
@@ -823,9 +830,6 @@ export class GreenfieldCourt {
       throw new Error(`当前状态为 ${this.state.stage}，不能做最终验收`);
     }
     const session = this.restoreDeliverySession();
-    if ([DELIVERY_PHASE.commitFailed, DELIVERY_PHASE.archivePending, DELIVERY_PHASE.commitNeedsReview].includes(session.phase)) {
-      return this.finishAcceptance(session);
-    }
     if (session.phase !== DELIVERY_PHASE.landedPendingAcceptance) {
       throw new Error(`交付阶段为 ${session.phase}，不能打开最终验收卡`);
     }
@@ -871,7 +875,16 @@ export class GreenfieldCourt {
 
   finishAcceptance(session) {
     try {
-      session.confirmAcceptance();
+      session.confirmAcceptance({
+        beforeArchive: (current) => {
+          // Persist final state, journal, decisions, and delivery status before
+          // the archive moves those runtime records out of .sansheng.
+          this.recordDelivery(current);
+          this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
+            actor: 'human', op: 'approve', cause: `最终验收通过：本地 commit ${current.commit.commit.slice(0, 7)}，不 push`, sha: this.state.artifact.sha,
+          });
+        },
+      });
     } catch (error) {
       this.recordDelivery(session);
       this.log('最终验收执行未完成', { phase: session.phase, error: error.message });
@@ -884,27 +897,24 @@ export class GreenfieldCourt {
           : { tool: 'court_confirm_acceptance', arguments: { project_dir: this.projectDir }, instruction: session.phase === DELIVERY_PHASE.archivePending ? 'commit 已成功，不要再次验收或提交。修复原因后重试本工具，只补完留档。' : 'commit 尚未成功。修复 Git 身份、钩子或分支问题后重试本工具；已落盘文件不会重复写入。' },
       };
     }
-    this.recordDelivery(session);
-    this.apply({ kind: 'approve', gate: 'shangshu', sha: this.state.artifact.sha }, {
-      actor: 'human', op: 'approve', cause: `最终验收通过：本地 commit ${session.commit.commit.slice(0, 7)}，不 push`, sha: this.state.artifact.sha,
-    });
     return this.deliveryResult(session);
   }
 
   deliveryResult(session) {
     if (this.state.stage !== 'idle' || session?.phase !== DELIVERY_PHASE.delivered) throw new Error('交付尚未完成');
+    const archiveDir = session.archive.archiveDir;
     return {
       ok: true, is_final: true, phase: 'delivered', run_id: this.runId, project_dir: this.projectDir,
       mode: this.mode, stage: this.state.stage, delivered_files: session.changes,
       commit: session.commit.commit, parent_commit: session.commit.parent, branch: session.commit.branch,
-      archive_dir: session.archive.archiveDir, pushed: false,
+      archive_dir: archiveDir, pushed: false,
       initialized_repository: Boolean(session.commit.initialized_repository),
       journal_seq: this.journal.at(-1)?.seq, court_dir: this.courtDir,
       audit: {
-        architecture: join(this.courtDir, '02-arch.md'), review: join(this.courtDir, '03-redteam.md'),
-        approved_todo: join(this.courtDir, '04-todo.json'), evidence: join(this.courtDir, 'evidence'),
-        decisions: join(this.courtDir, 'DECISIONS.md'), journal: join(this.courtDir, 'journal.jsonl'),
-        archive_manifest: join(session.archive.archiveDir, 'manifest.json'),
+        architecture: join(archiveDir, '02-arch.md'), review: join(archiveDir, '03-redteam.md'),
+        approved_todo: join(archiveDir, '04-todo.json'), evidence: join(archiveDir, 'evidence'),
+        decisions: join(archiveDir, 'DECISIONS.md'), journal: join(archiveDir, 'journal.jsonl'),
+        archive_manifest: join(archiveDir, 'manifest.json'),
       },
     };
   }
