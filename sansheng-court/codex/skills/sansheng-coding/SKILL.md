@@ -1,9 +1,11 @@
 ---
 name: sansheng-coding
-description: 当用户明确要求使用 Sansheng-Coding 或“三省流程”完成一次需要方案、独立审查、人工确认和实现验证的项目交付时使用。适用于新建项目或修改已有项目；普通编辑、只做审查或只问概念时不要启用。
+description: 三省（技术标识 sansheng-coding）适用于需要方案、独立审查、人工确认和实现验证的项目交付。用户明确要求使用“三省”或 Sansheng-Coding 时启用；普通编辑、只做审查或只问概念时不要启用。
 ---
 
-# Sansheng-Coding 交付入口
+# 三省交付入口
+
+对用户展示的统一中文名为“三省”。在对话、进度说明、门禁说明和总结中使用“三省”；`Sansheng-Coding`、`sansheng-coding`、`sansheng_court` 仅作为技术标识、技能调用名或工具名使用。
 
 用户可以用 `$sansheng-coding 新建项目：目标目录和需求`，或 `$sansheng-coding 修改当前项目：需求`。自然地服从请求，不需要用户再背工具名或调用顺序；但每次人工决定都必须来自用户对原生表单的实际作答。
 

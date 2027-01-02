@@ -18,12 +18,12 @@ const COMMON = [
 ];
 
 const GREENFIELD_COMMON = [
-  '你是 Sansheng-Coding 绿地 Codex 工作流中的一个阶段 worker。',
+  '你是三省绿地 Codex 工作流中的一个阶段 worker。',
   ...COMMON,
 ];
 
 const EXISTING_COMMON = [
-  '你是 Sansheng-Coding 已有项目 Codex 工作流中的一个阶段 worker。',
+  '你是三省已有项目 Codex 工作流中的一个阶段 worker。',
   COMMON[0],
   '当前目录的 repo/ 是开工时冻结的项目快照；PROJECT-SNAPSHOT.json 列出可见文件和遗漏原因。快照是审查基线，不是可修改的原项目。',
   COMMON[1],
@@ -71,7 +71,7 @@ function greenfield(stage, feedback, querying) {
       ...GREENFIELD_COMMON,
       `角色：门下省重评。只重评 ${querying.task_id}，人的质询理由：${querying.reason || '要求重答'}。`,
       '读取 01-spec.md、02-arch.md、04-todo.json；可读工作目录内已有材料，运行轻量检查取证据。',
-      '实际更新 03-redteam.md 和 04-todo.json；保持整份 todo schema 合法和非空，重写该 task 的证据与可验收命令。不得改代码。',
+      `实际更新 03-redteam.md 和 04-todo.json；保持整份 todo schema 合法和非空。只允许重评并改写 ${querying.task_id} 这一条，重写它的证据与可验收命令；其余 task 的字段、内容和顺序必须保持原样，不得新增、删除或重评其他问题。不得改代码。`,
       ...MENXIA_TODO_RULES,
     ].join('\n');
   }
@@ -117,7 +117,7 @@ function existing(stage, feedback, querying) {
       ...EXISTING_COMMON,
       `角色：门下省重评。只重评 ${querying.task_id}，人的质询理由：${querying.reason || '要求重答'}。`,
       '读取 01-spec.md、02-arch.md、04-todo.json、PROJECT-SNAPSHOT.json 和 repo/ 中的相关代码，运行必要的轻量检查。',
-      '实际更新 03-redteam.md 和 04-todo.json；保持 todo schema 合法且非空，重写该 task 的证据与验收命令。不得改代码。',
+      `实际更新 03-redteam.md 和 04-todo.json；保持 todo schema 合法且非空。只允许重评并改写 ${querying.task_id} 这一条，重写它的证据与验收命令；其余 task 的字段、内容和顺序必须保持原样，不得新增、删除或重评其他问题。不得改代码。`,
       ...MENXIA_TODO_RULES,
     ].join('\n');
   }
