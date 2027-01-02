@@ -95,7 +95,7 @@ export function verifyStage(
   stage: string,
   collected: readonly Collected[],
   courtDir: string,
-  extra?: { readonly repoChanged?: number },
+  extra?: { readonly repoChanged?: number; readonly mode?: 'greenfield' | 'existing' },
 ): VerifyVerdict {
   const problems: string[] = [];
 
@@ -124,7 +124,9 @@ export function verifyStage(
     //  · 从零生成 → 05-impl/ 里有真实源文件（老形态）
     //  · 改已有项目 → 副本 repo/ 里相对开工前有改动（甲+丁 之后的形态）
     const repoChanged = extra?.repoChanged ?? 0;
-    if (!implLooksReal(collected) && repoChanged === 0) {
+    if (extra?.mode === 'existing') {
+      if (repoChanged === 0) problems.push('已有项目模式下，尚书省没有在 worktree 中产生任何文件改动');
+    } else if (!implLooksReal(collected) && repoChanged === 0) {
       problems.push('既没有 05-impl/ 下的源文件，工作区也没有任何改动（尚书省什么都没交）');
     }
     problems.push(...checkEvidence(collected, stage));

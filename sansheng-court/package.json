@@ -1,6 +1,6 @@
 {
   "name": "sansheng-court-codex",
-  "version": "0.3.0",
+  "version": "0.6.1",
   "private": true,
   "type": "module",
   "main": "codex/server.mjs",
@@ -8,6 +8,8 @@
   "scripts": {
     "install:codex": "node install.mjs",
     "test:core": "node test/all.mjs",
-    "test:codex-review": "node test/codex-review.test.mjs"
+    "test:codex-review": "node test/codex-review.test.mjs",
+    "test:flow-skeleton": "node test/flow-skeleton.test.mjs",
+    "test:workflow": "node test/workflow-integration.test.mjs"
   }
 }

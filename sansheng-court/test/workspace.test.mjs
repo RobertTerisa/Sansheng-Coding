@@ -6,9 +6,10 @@
  */
 import { assert, test, summary } from './harness.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sha256 } from '../src/journal.ts';
 import {
   STAGE_IO,
@@ -31,10 +32,16 @@ const STAGES = [
   'halted',
 ];
 const mk = () => mkdtempSync(join(tmpdir(), 'court-ws-'));
+// Keep real Git fixtures inside the workspace: on Windows, Git may fail to lock
+// the system temp directory even though Node can create the parent there.
+const testTmp = join(dirname(fileURLToPath(import.meta.url)), '.tmp');
+mkdirSync(testTmp, { recursive: true });
+const gitTmpRoots = [];
 const runDirOf = (court, stage) => join(court, '.runs', 'r1', stage);
 /** 造一个真 Git 仓库（只要 index，不用 commit） */
 const gitRepo = () => {
-  const dir = mk();
+  const dir = mkdtempSync(join(testTmp, 'court-ws-'));
+  gitTmpRoots.push(dir);
   const r = spawnSync('git', ['init', '-q'], { cwd: dir, encoding: 'utf8' });
   assert.equal(r.status, 0, `git init 失败：${r.stderr}`);
   return dir;
@@ -223,4 +230,8 @@ await test('白名单：.gitignore 里的文件也能强制带进 repo/（agent_
   assert.deepEqual([...s4.included], []);
 });
 
+for (const dir of gitTmpRoots) {
+  try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* temp only */ }
+}
+try { rmSync(testTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* temp only */ }
 summary('workspace.ts');
