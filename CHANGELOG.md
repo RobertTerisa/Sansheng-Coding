@@ -20,7 +20,7 @@
  - 包装了skill层，调用更方便
 -
 
-## v0.6.1
+## v0.5
 - 尚书施工改为后台作业
 - 取消尚书省默认 10 分钟硬超时；可用 `SANSHENG_STAGE_TIMEOUT_MS` 显式启用总时长保护
 - 同一项目重复启动复用活动作业；作业失败落账为 `shangshu_failed`，不再以裸 MCP 错误停留在 `shangshu_impl`
