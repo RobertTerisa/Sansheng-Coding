@@ -1,6 +1,6 @@
 {
   "name": "sansheng-court-codex",
-  "version": "0.6.1",
+  "version": "0.5",
   "private": true,
   "type": "module",
   "main": "codex/server.mjs",
